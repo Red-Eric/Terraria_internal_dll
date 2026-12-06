@@ -1,10 +1,15 @@
 #pragma once
 
 #include <cstdint>
+#include "../type.hpp"
 
 
 class Player {
 public:
+
+	// ==================== OFFSETS : POSITION (float) ====================
+	static constexpr uintptr_t POS_X = 0x0020; // Position X du joueur
+	static constexpr uintptr_t POS_Y = 0x0024; // Position Y du joueur (POS_X + 4 : les deux forment un Vector2)
 
 	// ==================== OFFSETS : STATISTIQUES (int) ====================
 	static constexpr uintptr_t STAT_DEFENSE = 0x0420; // Défense totale du joueur
@@ -60,6 +65,13 @@ private:
 	void set_##name(Type value) { write<Type>(offset, value); }
 
 public:
+
+	// ==================== POSITION ====================
+	PLAYER_PROP(float, posX, POS_X)
+		PLAYER_PROP(float, posY, POS_Y)
+
+		Vector2 get_position() const { return read<Vector2>(POS_X); }
+	void set_position(Vector2 value) { write<Vector2>(POS_X, value); }
 
 	// ==================== STATISTIQUES (int) ====================
 	PLAYER_PROP(int, statDefense, STAT_DEFENSE)

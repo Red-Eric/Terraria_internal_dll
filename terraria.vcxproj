@@ -159,6 +159,7 @@
     <ClInclude Include="menu\menu.hpp" />
     <ClInclude Include="patterns.hpp" />
     <ClInclude Include="scanner.hpp" />
+    <ClInclude Include="type.hpp" />
   </ItemGroup>
   <ItemGroup>
     <Library Include="dependencies\glfw\lib\glfw3.lib" />

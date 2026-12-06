@@ -103,6 +103,18 @@ namespace
         return p && SafeWrite(p + offset, &v, sizeof(v));
     }
 
+    bool ReadPosition(Vector2& out)
+    {
+        const std::uintptr_t p = g_player;
+        return p && SafeRead(p + Player::POS_X, &out, sizeof(Vector2));
+    }
+
+    bool WritePosition(const Vector2& value)
+    {
+        const std::uintptr_t p = g_player;
+        return p && SafeWrite(p + Player::POS_X, &value, sizeof(Vector2));
+    }
+
     void RefreshPlayer()
     {
         const std::uintptr_t p = static_cast<std::uintptr_t>(global::basePlayer);
@@ -491,6 +503,18 @@ namespace
     bool g_fastTime = false;
     bool g_fastTimeWas = false;
 
+    constexpr int kTeleportSlots = 10;
+    constexpr int kTeleportLabelSize = 32;
+
+    struct TeleportSlot
+    {
+        char label[kTeleportLabelSize];
+        Vector2 pos;
+    };
+
+    TeleportSlot g_teleport[kTeleportSlots] = {};
+    bool g_teleportInit = false;
+
     void ApplyBoolList(BoolFeature* list, std::size_t count)
     {
         for (std::size_t i = 0; i < count; ++i)
@@ -849,6 +873,99 @@ namespace
         ImGui::EndChild();
     }
 
+    void DrawTeleportTab()
+    {
+        if (!g_teleportInit)
+        {
+            for (int i = 0; i < kTeleportSlots; ++i)
+            {
+                std::snprintf(g_teleport[i].label, kTeleportLabelSize, "Position %d", i + 1);
+                g_teleport[i].pos = Vector2{ 0.0f, 0.0f };
+            }
+
+            g_teleportInit = true;
+        }
+
+        Vector2 current{};
+        const bool hasPos = g_playerOk && ReadPosition(current);
+
+        if (hasPos)
+            ImGui::Text("Position actuelle : X %.1f   Y %.1f", current.x, current.y);
+        else
+            ImGui::TextColored(
+                ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
+                "Position introuvable (entre dans un monde)"
+            );
+
+        ImGui::TextDisabled("Save : enregistre la position actuelle | Load : se teleporte (desactive si X = 0 et Y = 0)");
+
+        const ImGuiTableFlags flags =
+            ImGuiTableFlags_ScrollY |
+            ImGuiTableFlags_RowBg |
+            ImGuiTableFlags_BordersInnerV;
+
+        if (!ImGui::BeginTable("##teleport", 5, flags, ImVec2(0.0f, 0.0f)))
+            return;
+
+        ImGui::TableSetupScrollFreeze(0, 1);
+        ImGui::TableSetupColumn("Nom", ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("X", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+        ImGui::TableSetupColumn("Y", ImGuiTableColumnFlags_WidthFixed, 80.0f);
+        ImGui::TableSetupColumn("Save", ImGuiTableColumnFlags_WidthFixed, 48.0f);
+        ImGui::TableSetupColumn("Load", ImGuiTableColumnFlags_WidthFixed, 48.0f);
+        ImGui::TableHeadersRow();
+
+        for (int i = 0; i < kTeleportSlots; ++i)
+        {
+            TeleportSlot& s = g_teleport[i];
+
+            ImGui::PushID(i);
+
+            ImGui::TableNextRow();
+
+            ImGui::TableSetColumnIndex(0);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputText("##label", s.label, kTeleportLabelSize);
+
+            ImGui::TableSetColumnIndex(1);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputFloat("##x", &s.pos.x, 0.0f, 0.0f, "%.1f");
+
+            ImGui::TableSetColumnIndex(2);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+            ImGui::InputFloat("##y", &s.pos.y, 0.0f, 0.0f, "%.1f");
+
+            ImGui::TableSetColumnIndex(3);
+
+            ImGui::BeginDisabled(!hasPos);
+
+            if (ImGui::Button("Save"))
+            {
+                Vector2 now{};
+
+                if (ReadPosition(now))
+                    s.pos = now;
+            }
+
+            ImGui::EndDisabled();
+
+            ImGui::TableSetColumnIndex(4);
+
+            const bool empty = s.pos.x == 0.0f && s.pos.y == 0.0f;
+
+            ImGui::BeginDisabled(!g_playerOk || empty);
+
+            if (ImGui::Button("Load"))
+                WritePosition(s.pos);
+
+            ImGui::EndDisabled();
+
+            ImGui::PopID();
+        }
+
+        ImGui::EndTable();
+    }
+
     void DrawPlayerStatus()
     {
         if (g_playerOk)
@@ -888,7 +1005,7 @@ namespace
         );
 
         ImGui::SetNextWindowSize(
-            ImVec2(560.0f, 440.0f),
+            ImVec2(600.0f, 460.0f),
             ImGuiCond_FirstUseEver
         );
 
@@ -943,6 +1060,13 @@ namespace
             if (ImGui::BeginTabItem("Buffs"))
             {
                 DrawBuffsTab();
+
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("Teleportation"))
+            {
+                DrawTeleportTab();
 
                 ImGui::EndTabItem();
             }
