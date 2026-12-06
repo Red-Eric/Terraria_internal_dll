@@ -101,14 +101,14 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         }
     }
 
-    /*HANDLE hMenuThread = CreateThread(
+    HANDLE hMenuThread = CreateThread(
         nullptr,
         0,
         MenuThread,
         nullptr,
         0,
         nullptr
-    );*/
+    );
 
     std::cout << "[+] DLL is running. Press RIGHT SHIFT to detach." << std::endl;
 
@@ -119,13 +119,13 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
     std::cout << "[+] Detaching DLL..." << std::endl;
 
-    //Menu::Stop();
+    Menu::Stop();
 
-    /*if (hMenuThread)
+    if (hMenuThread)
     {
         WaitForSingleObject(hMenuThread, 3000);
         CloseHandle(hMenuThread);
-    }*/
+    }
 
     if (f)
         fclose(f);

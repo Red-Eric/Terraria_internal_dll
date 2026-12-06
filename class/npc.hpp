@@ -8,6 +8,9 @@ public:
 	static constexpr uintptr_t POS_X = 0x0020;
 	static constexpr uintptr_t POS_Y = 0x0024;
 
+	static constexpr uintptr_t WIDTH = 0x0010;
+	static constexpr uintptr_t HEIGHT = 0x0014;
+
 	static constexpr uintptr_t HEALTH = 0x0118;
 
 	static constexpr uintptr_t ACTIVE = 0x0188;
@@ -41,7 +44,10 @@ public:
 		Vector2 get_position() const { return read<Vector2>(POS_X); }
 	void set_position(Vector2 value) { write<Vector2>(POS_X, value); }
 
-	NPC_PROP(int, health, HEALTH)
+	NPC_PROP(int, width, WIDTH)
+		NPC_PROP(int, height, HEIGHT)
+
+		NPC_PROP(int, health, HEALTH)
 
 		NPC_PROP(bool, active, ACTIVE)
 		NPC_PROP(bool, dontTakeDamage, DONT_TAKE_DAMAGE)
