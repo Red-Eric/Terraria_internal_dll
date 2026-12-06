@@ -1,4 +1,3 @@
-
 #include "menu.hpp"
 
 #include <Windows.h>
@@ -28,10 +27,16 @@ namespace
     GLFWwindow* g_window = nullptr;
     HWND g_hwnd = nullptr;
 
+    // Fenetre (Terraria) qui avait le focus avant l'ouverture du menu
+    HWND g_prevForeground = nullptr;
+
     std::atomic<bool> g_running = false;
     std::atomic<bool> g_stopRequested = false;
 
     bool g_menuVisible = false;
+
+    // Mettre true pour tester : le menu est visible des le lancement
+    constexpr bool kStartVisible = true;
 
     // =====================================================
     // CLICK THROUGH
@@ -44,17 +49,18 @@ namespace
 
         LONG_PTR exStyle = GetWindowLongPtr(g_hwnd, GWL_EXSTYLE);
 
+        // Toujours layered (sinon fenetre noire)
+        exStyle |= WS_EX_LAYERED;
+
         if (enabled)
-        {
             exStyle |= WS_EX_TRANSPARENT;
-            exStyle |= WS_EX_LAYERED;
-        }
         else
-        {
             exStyle &= ~WS_EX_TRANSPARENT;
-        }
 
         SetWindowLongPtr(g_hwnd, GWL_EXSTYLE, exStyle);
+
+        // OBLIGATOIRE avec WS_EX_LAYERED
+        SetLayeredWindowAttributes(g_hwnd, 0, 255, LWA_ALPHA);
 
         SetWindowPos(
             g_hwnd,
@@ -73,17 +79,31 @@ namespace
 
     void SetMenuVisible(bool visible)
     {
+        if (visible && !g_menuVisible)
+        {
+            // Memorise la fenetre active (Terraria) pour lui rendre le focus apres
+            HWND fg = GetForegroundWindow();
+            g_prevForeground = (fg != g_hwnd) ? fg : nullptr;
+        }
+
         g_menuVisible = visible;
 
         SetClickThrough(!visible);
 
-        if (g_window)
+        if (!g_window)
+            return;
+
+        glfwSetInputMode(g_window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+
+        if (visible)
         {
-            glfwSetInputMode(
-                g_window,
-                GLFW_CURSOR,
-                GLFW_CURSOR_NORMAL
-            );
+            // Sans focus, ImGui ne recoit pas la souris / le clavier
+            glfwFocusWindow(g_window);
+        }
+        else if (g_prevForeground && IsWindow(g_prevForeground))
+        {
+            SetForegroundWindow(g_prevForeground);
+            g_prevForeground = nullptr;
         }
     }
 
@@ -212,6 +232,11 @@ namespace
             return false;
         }
 
+        // IMPORTANT : 1 pixel de moins en hauteur, sinon DWM le traite comme
+        // du plein ecran et desactive la transparence (=> ecran noir)
+        const int winWidth = mode->width;
+        const int winHeight = mode->height - 1;
+
         // OpenGL 3.0
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
@@ -224,6 +249,7 @@ namespace
         glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
         glfwWindowHint(GLFW_FLOATING, GLFW_TRUE);
         glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
+        glfwWindowHint(GLFW_FOCUS_ON_SHOW, GLFW_FALSE);
 
         glfwWindowHint(GLFW_RED_BITS, 8);
         glfwWindowHint(GLFW_GREEN_BITS, 8);
@@ -232,8 +258,8 @@ namespace
 
         // Create overlay window
         g_window = glfwCreateWindow(
-            mode->width,
-            mode->height,
+            winWidth,
+            winHeight,
             "Terraria Overlay",
             nullptr,
             nullptr
@@ -272,8 +298,8 @@ namespace
             HWND_TOPMOST,
             0,
             0,
-            mode->width,
-            mode->height,
+            winWidth,
+            winHeight,
             SWP_NOACTIVATE
         );
 
@@ -286,9 +312,6 @@ namespace
             << "[MENU] Framebuffer alpha bits: "
             << alphaBits
             << std::endl;
-
-        // Initially hidden and click-through
-        SetMenuVisible(false);
 
         // ImGui initialization
         IMGUI_CHECKVERSION();
@@ -338,6 +361,9 @@ namespace
             glfwTerminate();
             return false;
         }
+
+        // Etat initial (apres l'init d'ImGui, car SetMenuVisible touche a la fenetre)
+        SetMenuVisible(kStartVisible);
 
         std::cout << "[MENU] Initialized successfully." << std::endl;
 
