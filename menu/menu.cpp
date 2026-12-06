@@ -4,6 +4,7 @@
 #include <GL/gl.h>
 
 #include <atomic>
+#include <cfloat>
 #include <iostream>
 
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -35,6 +36,17 @@ namespace
 
     bool g_menuVisible = false;
 
+    // Etat actuel du click-through (-1 = inconnu, force la 1ere application)
+    int g_clickThrough = -1;
+
+    // Rectangle du menu ImGui (coordonnees client, mis a jour a chaque frame)
+    bool  g_menuRectValid = false;
+    ImVec2 g_menuPos = ImVec2(0.0f, 0.0f);
+    ImVec2 g_menuSize = ImVec2(0.0f, 0.0f);
+
+    // Marge autour du menu (pour attraper les bords de redimensionnement)
+    constexpr float kMenuHoverPadding = 8.0f;
+
     // Mettre true pour tester : le menu est visible des le lancement
     constexpr bool kStartVisible = true;
 
@@ -47,9 +59,13 @@ namespace
         if (!g_hwnd)
             return;
 
+        if (g_clickThrough == (enabled ? 1 : 0))
+            return;
+
+        g_clickThrough = enabled ? 1 : 0;
+
         LONG_PTR exStyle = GetWindowLongPtr(g_hwnd, GWL_EXSTYLE);
 
-        // Toujours layered (sinon fenetre noire)
         exStyle |= WS_EX_LAYERED;
 
         if (enabled)
@@ -73,6 +89,47 @@ namespace
         );
     }
 
+    // Decide a chaque frame si les clics traversent vers le jeu :
+    //  - menu cache                      -> traverse
+    //  - souris sur le menu / drag actif -> capte
+    //  - souris ailleurs                 -> traverse (le jeu recoit le clic et le focus)
+    void UpdateClickThrough()
+    {
+        if (!g_hwnd)
+            return;
+
+        if (!g_menuVisible)
+        {
+            SetClickThrough(true);
+            return;
+        }
+
+        POINT pt{};
+        GetCursorPos(&pt);
+        ScreenToClient(g_hwnd, &pt);
+
+        bool overMenu = false;
+
+        if (g_menuRectValid)
+        {
+            overMenu =
+                pt.x >= g_menuPos.x - kMenuHoverPadding &&
+                pt.x <= g_menuPos.x + g_menuSize.x + kMenuHoverPadding &&
+                pt.y >= g_menuPos.y - kMenuHoverPadding &&
+                pt.y <= g_menuPos.y + g_menuSize.y + kMenuHoverPadding;
+        }
+
+        // Pendant un drag / resize, on reste capture meme si la souris
+        // sort momentanement du rectangle
+        const ImGuiIO& io = ImGui::GetIO();
+
+        const bool dragging =
+            io.WantCaptureMouse &&
+            (io.MouseDown[0] || io.MouseDown[1]);
+
+        SetClickThrough(!(overMenu || dragging));
+    }
+
     // =====================================================
     // MENU VISIBILITY
     // =====================================================
@@ -88,8 +145,6 @@ namespace
 
         g_menuVisible = visible;
 
-        SetClickThrough(!visible);
-
         if (!g_window)
             return;
 
@@ -97,13 +152,20 @@ namespace
 
         if (visible)
         {
-            // Sans focus, ImGui ne recoit pas la souris / le clavier
+            // Sans focus, ImGui ne recoit pas le clavier au debut
             glfwFocusWindow(g_window);
         }
-        else if (g_prevForeground && IsWindow(g_prevForeground))
+        else
         {
-            SetForegroundWindow(g_prevForeground);
-            g_prevForeground = nullptr;
+            g_menuRectValid = false;
+
+            SetClickThrough(true);
+
+            if (g_prevForeground && IsWindow(g_prevForeground))
+            {
+                SetForegroundWindow(g_prevForeground);
+                g_prevForeground = nullptr;
+            }
         }
     }
 
@@ -135,22 +197,35 @@ namespace
         if (!g_menuVisible)
             return;
 
+        // Position / taille initiales seulement : ensuite l'utilisateur
+        // peut deplacer (drag sur la barre de titre) et redimensionner
+        // (coin bas-droit ou bords) la fenetre
         ImGui::SetNextWindowPos(
             ImVec2(30.0f, 30.0f),
-            ImGuiCond_Always
+            ImGuiCond_FirstUseEver
         );
 
         ImGui::SetNextWindowSize(
             ImVec2(380.0f, 260.0f),
-            ImGuiCond_Always
+            ImGuiCond_FirstUseEver
+        );
+
+        // Taille minimale
+        ImGui::SetNextWindowSizeConstraints(
+            ImVec2(250.0f, 150.0f),
+            ImVec2(FLT_MAX, FLT_MAX)
         );
 
         ImGui::Begin(
             "Terraria Overlay",
             nullptr,
-            ImGuiWindowFlags_NoCollapse |
-            ImGuiWindowFlags_NoResize
+            ImGuiWindowFlags_NoCollapse
         );
+
+        // Memorise le rectangle du menu pour le click-through
+        g_menuPos = ImGui::GetWindowPos();
+        g_menuSize = ImGui::GetWindowSize();
+        g_menuRectValid = true;
 
         ImGui::Text("Terraria External Overlay");
 
@@ -322,6 +397,9 @@ namespace
 
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
+        // Pas de fichier imgui.ini cree dans le dossier du jeu
+        io.IniFilename = nullptr;
+
         ImGui::StyleColorsDark();
 
         ImGuiStyle& style = ImGui::GetStyle();
@@ -362,7 +440,8 @@ namespace
             return false;
         }
 
-        // Etat initial (apres l'init d'ImGui, car SetMenuVisible touche a la fenetre)
+        // Etat initial : click-through actif, puis visibilite choisie
+        SetClickThrough(true);
         SetMenuVisible(kStartVisible);
 
         std::cout << "[MENU] Initialized successfully." << std::endl;
@@ -384,6 +463,23 @@ namespace
         {
             g_stopRequested = true;
             return;
+        }
+
+        // Click-through dynamique (souris sur le menu ou non)
+        UpdateClickThrough();
+
+        // Quand la fenetre est click-through elle ne recoit plus la position
+        // de la souris : on la donne a ImGui nous-memes (survol, drag...)
+        if (g_menuVisible)
+        {
+            POINT pt{};
+            GetCursorPos(&pt);
+            ScreenToClient(g_hwnd, &pt);
+
+            ImGui::GetIO().AddMousePosEvent(
+                static_cast<float>(pt.x),
+                static_cast<float>(pt.y)
+            );
         }
 
         ImGui_ImplOpenGL3_NewFrame();
@@ -431,6 +527,9 @@ namespace
         }
 
         glfwTerminate();
+
+        g_clickThrough = -1;
+        g_menuRectValid = false;
 
         std::cout << "[MENU] Shutdown." << std::endl;
     }

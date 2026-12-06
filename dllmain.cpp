@@ -1,5 +1,5 @@
-
 #include <Windows.h>
+#include <cstdio>
 #include <iostream>
 #include <cstdint>
 #include "class/player.hpp"
@@ -21,7 +21,7 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
     AllocConsole();
 
-    FILE* f;
+    FILE* f = nullptr;
     freopen_s(&f, "CONOUT$", "w", stdout);
 
     Patterns::Signature sigs;
@@ -29,7 +29,7 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     std::uint8_t* p = nullptr;
     std::uint8_t* p2 = nullptr;
 
-    
+
     while (!p || !p2)
     {
         if (!p)
@@ -41,7 +41,7 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         Sleep(500);
     }
 
-    
+
 
     std::uint32_t playerFieldAddr = 0;
     std::uint32_t myPlayerFieldAddr = 0;
@@ -67,7 +67,6 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         }
     }
 
-    // UPDATE TIME RATE
     if (p2)
     {
         std::int32_t rel =
@@ -85,7 +84,7 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     }
 
 
-    CreateThread(
+    HANDLE hMenuThread = CreateThread(
         nullptr,
         0,
         MenuThread,
@@ -97,16 +96,26 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
     std::cout << "[+] DLL is running. Press RIGHT SHIFT to detach." << std::endl;
 
-    // Boucle principale
     while (!(GetAsyncKeyState(VK_RSHIFT) & 0x8000))
     {
-        
+
 
         Sleep(10);
     }
 
     std::cout << "[+] Detaching DLL..." << std::endl;
+
     Menu::Stop();
+
+    if (hMenuThread)
+    {
+        WaitForSingleObject(hMenuThread, 3000);
+        CloseHandle(hMenuThread);
+    }
+
+    if (f)
+        fclose(f);
+
     FreeConsole();
     FreeLibraryAndExitThread(hModule, 0);
 
@@ -119,7 +128,7 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     {
         DisableThreadLibraryCalls(hinstDLL);
 
-        CreateThread(
+        HANDLE h = CreateThread(
             NULL,
             0,
             injected_thread,
@@ -127,6 +136,9 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
             0,
             NULL
         );
+
+        if (h)
+            CloseHandle(h);
     }
 
     return TRUE;
