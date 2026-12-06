@@ -6,6 +6,14 @@
 #include "scanner.hpp"
 #include "patterns.hpp"
 #include "globals.hpp"
+#include "menu/menu.hpp"
+
+DWORD WINAPI MenuThread(LPVOID)
+{
+    Menu::Run();
+    return 0;
+}
+
 
 DWORD WINAPI injected_thread(LPVOID lpParam)
 {
@@ -77,6 +85,16 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     }
 
 
+    CreateThread(
+        nullptr,
+        0,
+        MenuThread,
+        nullptr,
+        0,
+        nullptr
+    );
+
+
     std::cout << "[+] DLL is running. Press RIGHT SHIFT to detach." << std::endl;
 
     // Boucle principale
@@ -88,7 +106,7 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     }
 
     std::cout << "[+] Detaching DLL..." << std::endl;
-
+    Menu::Stop();
     FreeConsole();
     FreeLibraryAndExitThread(hModule, 0);
 
