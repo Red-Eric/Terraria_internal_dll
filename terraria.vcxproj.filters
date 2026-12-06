@@ -99,4 +99,8 @@
   <ItemGroup>
     <Library Include="dependencies\glfw\lib\glfw3.lib" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include=".gitignore" />
+    <None Include=".gitattributes" />
+  </ItemGroup>
 </Project>

@@ -15,6 +15,7 @@ DWORD WINAPI MenuThread(LPVOID)
 }
 
 
+
 DWORD WINAPI injected_thread(LPVOID lpParam)
 {
     HMODULE hModule = (HMODULE)lpParam;
@@ -96,10 +97,10 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
     std::cout << "[+] DLL is running. Press RIGHT SHIFT to detach." << std::endl;
 
+
     while (!(GetAsyncKeyState(VK_RSHIFT) & 0x8000))
     {
-
-
+       
         Sleep(10);
     }
 

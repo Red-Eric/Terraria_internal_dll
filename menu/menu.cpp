@@ -40,33 +40,20 @@ namespace
 {
     GLFWwindow* g_window = nullptr;
     HWND g_hwnd = nullptr;
-
-    // Fenetre (Terraria) qui avait le focus avant l'ouverture du menu
     HWND g_prevForeground = nullptr;
 
     std::atomic<bool> g_running = false;
     std::atomic<bool> g_stopRequested = false;
 
     bool g_menuVisible = false;
-
-    // Etat actuel du click-through (-1 = inconnu, force la 1ere application)
     int g_clickThrough = -1;
 
-    // Rectangle du menu ImGui (coordonnees client, mis a jour a chaque frame)
     bool   g_menuRectValid = false;
     ImVec2 g_menuPos = ImVec2(0.0f, 0.0f);
     ImVec2 g_menuSize = ImVec2(0.0f, 0.0f);
 
-    // Marge autour du menu (pour attraper les bords de redimensionnement)
     constexpr float kMenuHoverPadding = 8.0f;
-
-    // Mettre true pour tester : le menu est visible des le lancement
     constexpr bool kStartVisible = true;
-
-    // =====================================================
-    // ACCES MEMOIRE SECURISE (SEH)
-    // =====================================================
-    // Pas de destructeur C++ dans ces fonctions : __try/__except OK.
 
     bool SafeRead(std::uintptr_t addr, void* out, std::size_t size)
     {
@@ -94,13 +81,6 @@ namespace
         }
     }
 
-    // =====================================================
-    // PLAYER
-    // =====================================================
-    // Types d'apres le code source de Terraria :
-    //  - ghost -> bool (1 octet)
-    //  - stats, regen, crits -> int (4 octets)
-
     std::atomic<std::uintptr_t> g_player = 0;
     std::atomic<bool> g_playerOk = false;
 
@@ -123,7 +103,6 @@ namespace
         return p && SafeWrite(p + offset, &v, sizeof(v));
     }
 
-    // Recupere le pointeur Player et verifie qu'il est lisible / coherent
     void RefreshPlayer()
     {
         const std::uintptr_t p = static_cast<std::uintptr_t>(global::basePlayer);
@@ -143,20 +122,16 @@ namespace
         }
     }
 
-    // =====================================================
-    // BUFFS (tableaux int[] .NET)
-    // =====================================================
-    //   buffType = *(Player + 0xC8)  -> int[44]  (0 = slot libre)
-    //   buffTime = *(Player + 0xCC)  -> int[44]  (60 ticks = 1 seconde)
-    //   longueur en +0x4, elements a partir de +0x8
-
-    constexpr int kMaxBuffSlots = 64; // taille max des buffers locaux
+    constexpr int kMaxBuffSlots = 64;
+    constexpr int kBuffMinutes = 15;
+    constexpr int kBuffTicks = kBuffMinutes * 60 * 60;
+    constexpr int kInfiniteTicks = 0x3FFFFFFF;
 
     struct BuffArrays
     {
-        std::uintptr_t typeData; // adresse du 1er element de buffType
-        std::uintptr_t timeData; // adresse du 1er element de buffTime
-        int len;                 // nombre de slots
+        std::uintptr_t typeData;
+        std::uintptr_t timeData;
+        int len;
     };
 
     bool GetBuffArrays(BuffArrays& out)
@@ -216,7 +191,6 @@ namespace
         return -1;
     }
 
-    // Ajoute (ou rafraichit) un buff avec une duree en ticks
     bool AddBuff(int id, int ticks)
     {
         BuffArrays a{};
@@ -229,42 +203,17 @@ namespace
         int slot = FindBuffSlot(a, types, id);
 
         if (slot < 0)
-            slot = FindBuffSlot(a, types, 0); // 1er slot libre
+            slot = FindBuffSlot(a, types, 0);
 
         if (slot < 0)
-            return false; // plus de place
+            return false;
 
         const std::uintptr_t off = static_cast<std::uintptr_t>(slot) * sizeof(int);
 
-        // Le temps d'abord, puis le type : sinon le jeu pourrait voir un
-        // buff avec une duree de 0 et le supprimer aussitot.
         return SafeWrite(a.timeData + off, &ticks, sizeof(int)) &&
             SafeWrite(a.typeData + off, &id, sizeof(int));
     }
 
-    // Change seulement la duree d'un buff deja present
-    bool SetBuffTime(int id, int ticks)
-    {
-        BuffArrays a{};
-        int types[kMaxBuffSlots] = {};
-        int times[kMaxBuffSlots] = {};
-
-        if (!GetBuffArrays(a) || !ReadBuffArrays(a, types, times))
-            return false;
-
-        const int slot = FindBuffSlot(a, types, id);
-
-        if (slot < 0)
-            return false;
-
-        return SafeWrite(
-            a.timeData + static_cast<std::uintptr_t>(slot) * sizeof(int),
-            &ticks,
-            sizeof(int)
-        );
-    }
-
-    // Retire un buff et decale les suivants (comme le fait le jeu)
     bool DelBuff(int id)
     {
         BuffArrays a{};
@@ -294,53 +243,205 @@ namespace
             SafeWrite(a.typeData, types, bytes);
     }
 
+    enum BuffCategory
+    {
+        CAT_POTIONS = 0,
+        CAT_FOOD,
+        CAT_EQUIP,
+        CAT_ENV,
+        CAT_PETS,
+        CAT_LIGHT,
+        CAT_MINIONS,
+        CAT_MOUNTS,
+        CAT_COUNT
+    };
+
+    const char* const g_categoryNames[CAT_COUNT] =
+    {
+        "Potions",
+        "Nourriture et flacons",
+        "Equipements",
+        "Environnementaux",
+        "Familiers",
+        "Familiers de lumiere",
+        "Sbires",
+        "Montures",
+    };
+
+    const bool g_categoryInfinite[CAT_COUNT] =
+    {
+        false,
+        false,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+    };
+
     struct BuffEntry
     {
         int id;
-        const char* name;    // nom du wiki
-        const char* desc;    // description (infobulle)
-        int seconds;         // duree choisie (secondes), 60 ticks = 1 s
+        const char* name;
+        const char* desc;
+        int category;
     };
 
-    BuffEntry g_buffList[] =
+    const BuffEntry g_buffList[] =
     {
-        {  1, "ObsidianSkin",    "Immunite a la lave et aux blocs de feu", 60 },
-        {  2, "Regeneration",    "Regeneration de vie", 60 },
-        {  3, "Swiftness",       "+25 % vitesse de deplacement", 60 },
-        {  4, "Gills",           "Permet de respirer sous l'eau", 60 },
-        {  5, "Ironskin",        "+8 defense", 60 },
-        {  6, "ManaRegeneration","Augmente la regeneration de mana", 60 },
-        {  7, "MagicPower",      "+20 % degats magiques", 60 },
-        {  8, "Featherfall",     "Chute ralentie et controle de la gravite", 60 },
-        {  9, "Spelunker",       "Revele les minerais et tresors", 60 },
-        { 10, "Invisibility",    "Reduit la visibilite aupres des ennemis", 60 },
-        { 11, "Shine",           "Emet de la lumiere", 60 },
-        { 12, "NightOwl",        "Augmente la portee de vision nocturne", 60 },
-        { 13, "Battle",          "Augmente le taux d'apparition des ennemis", 60 },
-        { 14, "Thorns",          "Renvoie les degats aux attaquants au corps-a-corps", 60 },
-        { 15, "WaterWalking",    "Permet de marcher sur les liquides", 60 },
-        { 16, "Archery",         "Ameliore les degats et la vitesse des fleches", 60 },
-        { 17, "Hunter",          "Revele les ennemis", 60 },
-        { 18, "Gravitation",     "Permet d'inverser la gravite", 60 },
-        { 26, "WellFed",         "Bonus generaux de statistiques", 60 },
-        { 28, "Werewolf",        "Bonus de statistiques pendant la nuit", 60 },
-        { 29, "Clairvoyance",    "Bonus de statistiques magiques", 60 },
-        { 34, "Merfolk",         "Permet de nager librement sous l'eau", 60 },
-        { 43, "PaladinsShield",  "Buff associe au Bouclier du Paladin", 60 },
-        { 48, "Honey",           "Ameliore la regeneration de vie", 60 },
-        { 58, "RapidHealing",    "Augmente fortement la regeneration de vie", 60 },
-        { 59, "ShadowDodge",     "Permet d'esquiver une attaque", 60 },
-        { 60, "LeafCrystal",     "Attaque automatiquement les ennemis proches", 60 },
-        { 62, "IceBarrier",      "Reduit les degats recus de 25 %", 60 },
-        { 63, "Panic",           "Augmente la vitesse de deplacement", 60 },
+        {   1, "ObsidianSkin", "Immunite aux degats de lave.", CAT_POTIONS },
+        {   2, "Regeneration", "Augmente la regeneration de sante.", CAT_POTIONS },
+        {   3, "Swiftness", "Augmente la vitesse de deplacement de 25 %.", CAT_POTIONS },
+        {   4, "Gills", "Permet de respirer sous l'eau.", CAT_POTIONS },
+        {   5, "Ironskin", "Augmente la defense de 8 points.", CAT_POTIONS },
+        {   6, "ManaRegeneration", "Augmente la regeneration de mana.", CAT_POTIONS },
+        {   7, "MagicPower", "Augmente les degats magiques de 20 %.", CAT_POTIONS },
+        {   8, "Featherfall", "Ralentit la vitesse de chute.", CAT_POTIONS },
+        {   9, "Spelunker", "Met en evidence les minerais et les tresors.", CAT_POTIONS },
+        {  10, "Invisibility", "Rend le joueur invisible.", CAT_POTIONS },
+        {  11, "Shine", "Emet de la lumiere autour du joueur.", CAT_POTIONS },
+        {  12, "NightOwl", "Ameliore la vision nocturne.", CAT_POTIONS },
+        {  13, "Battle", "Augmente le taux d'apparition des ennemis.", CAT_POTIONS },
+        {  14, "Thorns", "Renvoie des degats aux attaquants.", CAT_POTIONS },
+        {  15, "WaterWalking", "Permet de marcher sur les liquides.", CAT_POTIONS },
+        {  16, "Archery", "Augmente les degats et la vitesse des fleches.", CAT_POTIONS },
+        {  17, "Hunter", "Met en evidence les ennemis.", CAT_POTIONS },
+        {  18, "Gravitation", "Permet d'inverser la gravite.", CAT_POTIONS },
+        { 104, "Mining", "Augmente la vitesse de minage de 25 %.", CAT_POTIONS },
+        { 105, "Heartreach", "Augmente la portee d'attraction des coeurs.", CAT_POTIONS },
+        { 106, "Calm", "Reduit le taux d'apparition des ennemis.", CAT_POTIONS },
+        { 107, "Builder", "Augmente la portee de placement et la vitesse de construction.", CAT_POTIONS },
+        { 108, "Titan", "Augmente le recul des armes.", CAT_POTIONS },
+        { 109, "Flipper", "Permet de nager plus facilement.", CAT_POTIONS },
+        { 110, "Summoning", "Augmente le nombre maximum de sbires de 1.", CAT_POTIONS },
+        { 111, "Dangersense", "Met en evidence les pieges et les dangers.", CAT_POTIONS },
+        { 112, "AmmoReservation", "Donne 20 % de chances de ne pas consommer de munitions.", CAT_POTIONS },
+        { 113, "Lifeforce", "Augmente la sante maximale de 20 %.", CAT_POTIONS },
+        { 114, "Endurance", "Reduit les degats subis de 10 %.", CAT_POTIONS },
+        { 115, "Rage", "Augmente les chances de coup critique de 10 %.", CAT_POTIONS },
+        { 116, "Inferno", "Cree un anneau de feu autour du joueur.", CAT_POTIONS },
+        { 117, "Wrath", "Augmente les degats infliges de 10 %.", CAT_POTIONS },
+        { 121, "Fishing", "Augmente la puissance de peche.", CAT_POTIONS },
+        { 122, "Sonar", "Revele ce qui mord a l'hamecon.", CAT_POTIONS },
+        { 123, "Crate", "Augmente les chances d'obtenir des caisses en pechant.", CAT_POTIONS },
+        { 124, "Warmth", "Reduit les degats provenant des sources froides.", CAT_POTIONS },
+
+        {  26, "WellFed", "Ameliore les statistiques generales du joueur.", CAT_FOOD },
+        {  71, "WeaponImbueVenom", "Les attaques de melee empoisonnent les ennemis.", CAT_FOOD },
+        {  73, "WeaponImbueCursedFlames", "Les attaques de melee infligent des flammes maudites.", CAT_FOOD },
+        {  74, "WeaponImbueFire", "Les attaques de melee enflamment les ennemis.", CAT_FOOD },
+        {  75, "WeaponImbueGold", "Les attaques de melee appliquent l'effet Midas.", CAT_FOOD },
+        {  76, "WeaponImbueIchor", "Les attaques de melee appliquent Ichor.", CAT_FOOD },
+        {  77, "WeaponImbueNanites", "Les attaques de melee appliquent Nanites.", CAT_FOOD },
+        {  78, "WeaponImbueConfetti", "Les attaques de melee produisent des confettis.", CAT_FOOD },
+        {  79, "WeaponImbuePoison", "Les attaques de melee empoisonnent les ennemis.", CAT_FOOD },
+
+        {  28, "Werewolf", "Ameliore les capacites physiques pendant la nuit.", CAT_EQUIP },
+        {  34, "Merfolk", "Permet de respirer et de nager sous l'eau.", CAT_EQUIP },
+        {  43, "PaladinsShield", "Active la protection du bouclier de paladin.", CAT_EQUIP },
+        {  58, "RapidHealing", "Augmente fortement la regeneration de sante.", CAT_EQUIP },
+        {  59, "ShadowDodge", "Permet d'eviter la prochaine attaque.", CAT_EQUIP },
+        {  60, "LeafCrystal", "Invoque un cristal qui attaque les ennemis proches.", CAT_EQUIP },
+        {  62, "IceBarrier", "Reduit les degats subis et augmente la defense.", CAT_EQUIP },
+        {  63, "Panic", "Augmente la vitesse apres avoir subi des degats.", CAT_EQUIP },
+        {  95, "BeetleEndurance1", "Reduit les degats subis de 15 %.", CAT_EQUIP },
+        {  96, "BeetleEndurance2", "Reduit les degats subis de 30 %.", CAT_EQUIP },
+        {  97, "BeetleEndurance3", "Reduit les degats subis de 45 %.", CAT_EQUIP },
+        {  98, "BeetleMight1", "Augmente les degats et la vitesse de melee de 10 %.", CAT_EQUIP },
+        {  99, "BeetleMight2", "Augmente les degats et la vitesse de melee de 20 %.", CAT_EQUIP },
+        { 100, "BeetleMight3", "Augmente les degats et la vitesse de melee de 30 %.", CAT_EQUIP },
+        { 151, "SoulDrain", "Augmente la regeneration de sante en attaquant certains ennemis.", CAT_EQUIP },
+        { 170, "SolarShield1", "Accorde une charge de protection solaire.", CAT_EQUIP },
+        { 171, "SolarShield2", "Accorde deux charges de protection solaire.", CAT_EQUIP },
+        { 172, "SolarShield3", "Accorde trois charges de protection solaire.", CAT_EQUIP },
+        { 173, "NebulaUpLife1", "Augmente la regeneration de sante.", CAT_EQUIP },
+        { 174, "NebulaUpLife2", "Augmente davantage la regeneration de sante.", CAT_EQUIP },
+        { 175, "NebulaUpLife3", "Accorde le bonus maximal de regeneration de sante.", CAT_EQUIP },
+        { 176, "NebulaUpMana1", "Augmente la regeneration de mana.", CAT_EQUIP },
+        { 177, "NebulaUpMana2", "Augmente davantage la regeneration de mana.", CAT_EQUIP },
+        { 178, "NebulaUpMana3", "Accorde le bonus maximal de regeneration de mana.", CAT_EQUIP },
+        { 179, "NebulaUpDmg1", "Augmente les degats infliges de 15 %.", CAT_EQUIP },
+        { 180, "NebulaUpDmg2", "Augmente les degats infliges de 30 %.", CAT_EQUIP },
+        { 181, "NebulaUpDmg3", "Augmente les degats infliges de 45 %.", CAT_EQUIP },
+        { 198, "ParryDamageBuff", "Augmente les degats de la prochaine attaque de melee apres une parade.", CAT_EQUIP },
+
+        {  29, "Clairvoyance", "Ameliore les statistiques magiques.", CAT_ENV },
+        {  48, "Honey", "Augmente la regeneration de sante dans le miel.", CAT_ENV },
+        {  87, "Campfire", "Augmente la regeneration de sante pres d'un feu.", CAT_ENV },
+        {  89, "HeartLamp", "Augmente la regeneration de sante a proximite.", CAT_ENV },
+        {  93, "AmmoBox", "Reduit les chances de consommer des munitions.", CAT_ENV },
+        { 146, "Sunflower", "Augmente la vitesse et reduit l'apparition des ennemis.", CAT_ENV },
+        { 147, "MonsterBanner", "Augmente les degats contre le type d'ennemi de la banniere.", CAT_ENV },
+        { 150, "Bewitched", "Augmente le nombre maximum de sbires de 1.", CAT_ENV },
+        { 157, "PeaceCandle", "Reduit le taux d'apparition des ennemis.", CAT_ENV },
+        { 158, "StarInBottle", "Augmente la regeneration de mana.", CAT_ENV },
+        { 159, "Sharpened", "Augmente la penetration d'armure des armes de melee.", CAT_ENV },
+        { 165, "DryadsWard", "Augmente la defense et la regeneration de sante.", CAT_ENV },
+
+        {  40, "PetBunny", "Invoque un lapin familier.", CAT_PETS },
+        {  41, "BabyPenguin", "Invoque un petit manchot familier.", CAT_PETS },
+        {  42, "PetTurtle", "Invoque une tortue familiere.", CAT_PETS },
+        {  45, "BabyEater", "Invoque un petit devoreur familier.", CAT_PETS },
+        {  50, "BabySkeletronHead", "Invoque une tete de Squeletron familiere.", CAT_PETS },
+        {  51, "BabyHornet", "Invoque un petit frelon familier.", CAT_PETS },
+        {  52, "TikiSpirit", "Invoque un esprit Tiki familier.", CAT_PETS },
+        {  53, "PetLizard", "Invoque un lezard familier.", CAT_PETS },
+        {  54, "PetParrot", "Invoque un perroquet familier.", CAT_PETS },
+        {  55, "BabyTruffle", "Invoque un petit champignon familier.", CAT_PETS },
+        {  56, "PetSapling", "Invoque un arbuste familier.", CAT_PETS },
+        {  61, "BabyDinosaur", "Invoque un dinosaure familier.", CAT_PETS },
+        {  64, "BabySlime", "Invoque une petite gelee familiere.", CAT_PETS },
+        {  65, "EyeballSpring", "Invoque un globe oculaire familier.", CAT_PETS },
+        {  66, "BabySnowman", "Invoque un petit homme de neige familier.", CAT_PETS },
+        {  81, "PetSpider", "Invoque une araignee familiere.", CAT_PETS },
+        {  82, "Squashling", "Invoque un familier en forme de citrouille.", CAT_PETS },
+        {  84, "BlackCat", "Invoque un chat noir familier.", CAT_PETS },
+        {  85, "CursedSapling", "Invoque un arbuste maudit familier.", CAT_PETS },
+        {  91, "Puppy", "Invoque un chiot familier.", CAT_PETS },
+        {  92, "BabyGrinch", "Invoque un petit grinch familier.", CAT_PETS },
+        { 127, "ZephyrFish", "Invoque un poisson familier.", CAT_PETS },
+        { 136, "MiniMinotaur", "Invoque un mini Minotaure familier.", CAT_PETS },
+        { 154, "BabyFaceMonster", "Invoque un familier monstre.", CAT_PETS },
+        { 191, "CompanionCube", "Invoque un cube compagnon.", CAT_PETS },
+        { 200, "PetDD2Gato", "Invoque un Gato a helice familier.", CAT_PETS },
+
+        {  19, "ShadowOrb", "Accorde une lumiere provenant d'un orbe.", CAT_LIGHT },
+        {  27, "FairyBlue", "Invoque une fee bleue qui accompagne le joueur.", CAT_LIGHT },
+        {  57, "Wisp", "Invoque une lumiere qui accompagne le joueur.", CAT_LIGHT },
+        { 101, "FairyRed", "Invoque une fee rouge familiere.", CAT_LIGHT },
+        { 102, "FairyGreen", "Invoque une fee verte familiere.", CAT_LIGHT },
+        { 152, "MagicLantern", "Fournit une lumiere qui suit le joueur.", CAT_LIGHT },
+        { 155, "CrimsonHeart", "Fournit une lumiere provenant d'un coeur carmin.", CAT_LIGHT },
+        { 190, "SuspiciousTentacle", "Invoque une tentacule lumineuse.", CAT_LIGHT },
+
+        {  49, "Pygmies", "Invoque des pygmees pour combattre.", CAT_MINIONS },
+        {  83, "Ravens", "Invoque des corbeaux combattants.", CAT_MINIONS },
+        { 125, "HornetMinion", "Invoque un frelon combattant.", CAT_MINIONS },
+        { 126, "ImpMinion", "Invoque un diablotin combattant.", CAT_MINIONS },
+        { 133, "SpiderMinion", "Invoque une araignee combattante.", CAT_MINIONS },
+        { 134, "TwinEyesMinion", "Invoque les deux yeux mecaniques combattants.", CAT_MINIONS },
+        { 135, "PirateMinion", "Invoque un pirate combattant.", CAT_MINIONS },
+        { 139, "SharknadoMinion", "Invoque un requin combattant.", CAT_MINIONS },
+        { 140, "UFOMinion", "Invoque un OVNI combattant.", CAT_MINIONS },
+        { 161, "DeadlySphere", "Invoque une sphere mortelle combattante.", CAT_MINIONS },
+        { 182, "StardustMinion", "Invoque une cellule astrale combattante.", CAT_MINIONS },
+        { 187, "StardustGuardianMinion", "Invoque un gardien astral protecteur.", CAT_MINIONS },
+        { 188, "StardustDragonMinion", "Invoque un dragon astral combattant.", CAT_MINIONS },
+
+        {  90, "Rudolph", "Invoque un renne comme monture.", CAT_MOUNTS },
+        { 128, "BunnyMount", "Invoque une monture lapin.", CAT_MOUNTS },
+        { 129, "PigronMount", "Invoque une monture Pigron.", CAT_MOUNTS },
+        { 130, "SlimeMount", "Invoque une monture gelee.", CAT_MOUNTS },
+        { 131, "TurtleMount", "Invoque une monture tortue.", CAT_MOUNTS },
+        { 132, "BeeMount", "Invoque une monture abeille.", CAT_MOUNTS },
+        { 141, "UFOMount", "Invoque une monture OVNI volante.", CAT_MOUNTS },
+        { 142, "DrillMount", "Invoque une monture foreuse.", CAT_MOUNTS },
+        { 143, "ScutlixMount", "Invoque une monture Scutlix.", CAT_MOUNTS },
+        { 162, "UnicornMount", "Invoque une monture licorne.", CAT_MOUNTS },
+        { 168, "CuteFishronMount", "Invoque une monture Dracosson.", CAT_MOUNTS },
+        { 193, "BasiliskMount", "Invoque une monture basilic.", CAT_MOUNTS },
     };
-
-    constexpr int kMinBuffSeconds = 1;
-    constexpr int kMaxBuffSeconds = 3600;
-
-    // =====================================================
-    // FONCTIONNALITES (stats / misc)
-    // =====================================================
 
     struct BoolFeature
     {
@@ -354,24 +455,15 @@ namespace
     {
         const char* name;
         std::uintptr_t offset;
-        bool enabled;
         int value;
         int minV;
-        int maxV;                    // maximum fixe (wiki Terraria)
-        std::uintptr_t dynMaxOffset; // si != 0 : le max = valeur lue en direct a cet offset
+        int maxV;
+        std::uintptr_t dynMaxOffset;
     };
 
 #define BF(label, off) { label, off, false, false }
-#define INTF(label, off, val, mn, mx, dyn) { label, off, false, val, mn, mx, dyn }
+#define INTF(label, off, val, mn, mx, dyn) { label, off, val, mn, mx, dyn }
 
-    // ---------- STATS (int, sliders de 0 au max) ----------
-    // Maximums d'apres le wiki Terraria :
-    //  - Vie max : 500 (base), 600 (finale, avec bonus)
-    //  - Mana max : 200 (base), 400 (final, avec bonus)
-    //  - Crit : 100 %
-    //  - Defense / regen : valeurs raisonnables en jeu
-    // La vie et le mana "actuels" ont comme max la valeur finale lue en direct.
-    // Les valeurs de vie commencent a 1 (0 tuerait le joueur).
     IntFeature g_stats[] =
     {
         INTF("Defense",                 Player::STAT_DEFENSE,     100, 0, 999, 0),
@@ -388,7 +480,6 @@ namespace
         INTF("Crit distance (%)",       Player::RANGED_CRIT,      100, 0, 100, 0),
     };
 
-    // ---------- MISC (bool) ----------
     BoolFeature g_misc[] =
     {
         BF("Mode fantome (ghost)", Player::GHOST),
@@ -397,16 +488,8 @@ namespace
 #undef BF
 #undef INTF
 
-    // Monde : Main.fastForwardTime
     bool g_fastTime = false;
     bool g_fastTimeWas = false;
-
-    // =====================================================
-    // APPLICATION DES FONCTIONNALITES (thread dedie)
-    // =====================================================
-    // Terraria remet beaucoup de ces champs a zero a chaque tick
-    // (ResetEffects) : on les reecrit tres souvent depuis un thread
-    // separe, pas seulement a chaque frame de l'overlay.
 
     void ApplyBoolList(BoolFeature* list, std::size_t count)
     {
@@ -427,17 +510,6 @@ namespace
         }
     }
 
-    void ApplyIntList(IntFeature* list, std::size_t count)
-    {
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            const IntFeature& f = list[i];
-
-            if (f.enabled)
-                WriteInt(f.offset, f.value);
-        }
-    }
-
     void ApplyAll()
     {
         RefreshPlayer();
@@ -446,9 +518,7 @@ namespace
             return;
 
         ApplyBoolList(g_misc, std::size(g_misc));
-        ApplyIntList(g_stats, std::size(g_stats));
 
-        // Main.fastForwardTime (champ statique, adresse trouvee par signature)
         if (global::fastTime)
         {
             const std::uintptr_t addr = static_cast<std::uintptr_t>(global::fastTime);
@@ -477,16 +547,11 @@ namespace
         }
     }
 
-    // =====================================================
-    // CLICK THROUGH
-    // =====================================================
-
     void SetClickThrough(bool enabled)
     {
         if (!g_hwnd)
             return;
 
-        // Ne rien faire si l'etat n'a pas change (evite le scintillement)
         if (g_clickThrough == (enabled ? 1 : 0))
             return;
 
@@ -494,7 +559,6 @@ namespace
 
         LONG_PTR exStyle = GetWindowLongPtr(g_hwnd, GWL_EXSTYLE);
 
-        // Toujours layered (sinon fenetre noire)
         exStyle |= WS_EX_LAYERED;
 
         if (enabled)
@@ -504,7 +568,6 @@ namespace
 
         SetWindowLongPtr(g_hwnd, GWL_EXSTYLE, exStyle);
 
-        // OBLIGATOIRE avec WS_EX_LAYERED
         SetLayeredWindowAttributes(g_hwnd, 0, 255, LWA_ALPHA);
 
         SetWindowPos(
@@ -518,10 +581,6 @@ namespace
         );
     }
 
-    // Decide a chaque frame si les clics traversent vers le jeu :
-    //  - menu cache                      -> traverse
-    //  - souris sur le menu / drag actif -> capte
-    //  - souris ailleurs                 -> traverse (le jeu recoit le clic et le focus)
     void UpdateClickThrough()
     {
         if (!g_hwnd)
@@ -548,8 +607,6 @@ namespace
                 pt.y <= g_menuPos.y + g_menuSize.y + kMenuHoverPadding;
         }
 
-        // Pendant un drag / resize, on reste capture meme si la souris
-        // sort momentanement du rectangle
         const ImGuiIO& io = ImGui::GetIO();
 
         const bool dragging =
@@ -559,15 +616,10 @@ namespace
         SetClickThrough(!(overMenu || dragging));
     }
 
-    // =====================================================
-    // MENU VISIBILITY
-    // =====================================================
-
     void SetMenuVisible(bool visible)
     {
         if (visible && !g_menuVisible)
         {
-            // Memorise la fenetre active (Terraria) pour lui rendre le focus apres
             HWND fg = GetForegroundWindow();
             g_prevForeground = (fg != g_hwnd) ? fg : nullptr;
         }
@@ -581,7 +633,6 @@ namespace
 
         if (visible)
         {
-            // Sans focus, ImGui ne recoit pas le clavier au debut
             glfwFocusWindow(g_window);
         }
         else
@@ -598,10 +649,6 @@ namespace
         }
     }
 
-    // =====================================================
-    // INSERT KEY
-    // =====================================================
-
     void HandleInsertKey()
     {
         static bool previousState = false;
@@ -617,17 +664,6 @@ namespace
         previousState = currentState;
     }
 
-    // =====================================================
-    // WIDGETS
-    // =====================================================
-
-    // Tableau : [x] nom | slider 0 -> max
-    //
-    // Tout est automatique :
-    //  - case decochee : le slider suit la valeur reelle du jeu en direct
-    //  - toucher au slider : la case se coche toute seule et la valeur est imposee
-    //  - decocher la case : on revient a la valeur du jeu
-    // Precision : Ctrl + clic sur un slider pour taper la valeur exacte.
     template <std::size_t N>
     void DrawIntList(const char* id, IntFeature(&list)[N])
     {
@@ -650,7 +686,6 @@ namespace
         {
             ImGui::PushID(&f);
 
-            // Maximum effectif : fixe, ou lu en direct (ex: vie actuelle <= vie finale)
             int hi = f.maxV;
 
             if (f.dynMaxOffset)
@@ -664,8 +699,17 @@ namespace
             if (hi <= f.minV)
                 hi = f.minV + 1;
 
-            // Non impose : le slider affiche la valeur reelle du jeu
-            if (!f.enabled)
+            ImGui::TableNextRow();
+
+            ImGui::TableSetColumnIndex(0);
+            ImGui::TextUnformatted(f.name);
+
+            ImGui::TableSetColumnIndex(1);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+
+            const bool editing = ImGui::IsMouseDown(0) || ImGui::IsMouseDown(1);
+
+            if (!editing)
             {
                 int current = 0;
 
@@ -673,18 +717,11 @@ namespace
                     f.value = std::clamp(current, f.minV, hi);
             }
 
-            ImGui::TableNextRow();
-
-            ImGui::TableSetColumnIndex(0);
-            ImGui::Checkbox(f.name, &f.enabled);
-
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-
             if (ImGui::SliderInt("##value", &f.value, f.minV, hi, "%d", ImGuiSliderFlags_AlwaysClamp))
-                f.enabled = true; // toucher au slider impose la valeur
-
-            f.value = std::clamp(f.value, f.minV, hi);
+            {
+                f.value = std::clamp(f.value, f.minV, hi);
+                WriteInt(f.offset, f.value);
+            }
 
             ImGui::PopID();
         }
@@ -692,10 +729,6 @@ namespace
         ImGui::EndTable();
     }
 
-    // Onglet Buffs : la case suit l'etat REEL du buff dans le jeu
-    //  - cocher   : applique le buff avec la duree du slider
-    //  - decocher : retire le buff
-    //  - slider   : change la duree (appliquee tout de suite si le buff est actif)
     void DrawBuffsTab()
     {
         static ImGuiTextFilter filter;
@@ -715,83 +748,105 @@ namespace
 
         filter.Draw("Filtre", 180.0f);
         ImGui::SameLine();
-        ImGui::TextDisabled("Ctrl + clic : duree exacte");
+        ImGui::TextDisabled("Potions : %d min | autres : infini", kBuffMinutes);
+
+        if (!ImGui::BeginChild("##bufflist", ImVec2(0.0f, 0.0f), false))
+        {
+            ImGui::EndChild();
+            return;
+        }
 
         const ImGuiTableFlags flags =
-            ImGuiTableFlags_ScrollY |
             ImGuiTableFlags_RowBg |
             ImGuiTableFlags_BordersInnerV;
 
-        if (!ImGui::BeginTable("##buffs", 3, flags, ImVec2(0.0f, 0.0f)))
-            return;
-
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableSetupColumn("Buff", ImGuiTableColumnFlags_WidthFixed, 190.0f);
-        ImGui::TableSetupColumn("Duree", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Restant", ImGuiTableColumnFlags_WidthFixed, 64.0f);
-        ImGui::TableHeadersRow();
-
-        for (BuffEntry& b : g_buffList)
+        for (int cat = 0; cat < CAT_COUNT; ++cat)
         {
-            if (!filter.PassFilter(b.name))
+            bool any = false;
+
+            for (const BuffEntry& b : g_buffList)
+            {
+                if (b.category == cat && filter.PassFilter(b.name))
+                {
+                    any = true;
+                    break;
+                }
+            }
+
+            if (!any)
                 continue;
 
-            const int slot = FindBuffSlot(a, types, b.id);
-            const bool active = slot >= 0;
+            if (filter.IsActive())
+                ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 
-            ImGui::PushID(b.id);
+            if (!ImGui::CollapsingHeader(g_categoryNames[cat]))
+                continue;
 
-            ImGui::TableNextRow();
+            char tableId[32];
+            std::snprintf(tableId, sizeof(tableId), "##buffs_%d", cat);
 
-            // --- Case : etat reel du buff ---
-            ImGui::TableSetColumnIndex(0);
+            if (!ImGui::BeginTable(tableId, 3, flags))
+                continue;
 
-            char label[96];
-            std::snprintf(label, sizeof(label), "%s (%d)", b.name, b.id);
+            ImGui::TableSetupColumn("Buff", ImGuiTableColumnFlags_WidthStretch);
+            ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 150.0f);
+            ImGui::TableSetupColumn("Restant", ImGuiTableColumnFlags_WidthFixed, 70.0f);
 
-            bool on = active;
-
-            if (ImGui::Checkbox(label, &on))
+            for (const BuffEntry& b : g_buffList)
             {
-                if (on)
-                    AddBuff(b.id, b.seconds * 60);
-                else
+                if (b.category != cat || !filter.PassFilter(b.name))
+                    continue;
+
+                const int slot = FindBuffSlot(a, types, b.id);
+                const bool active = slot >= 0;
+
+                ImGui::PushID(b.id);
+
+                ImGui::TableNextRow();
+
+                ImGui::TableSetColumnIndex(0);
+                ImGui::Text("%s (%d)", b.name, b.id);
+
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", b.desc);
+
+                ImGui::TableSetColumnIndex(1);
+
+                if (ImGui::Button("Give"))
+                    AddBuff(b.id, g_categoryInfinite[cat] ? kInfiniteTicks : kBuffTicks);
+
+                ImGui::SameLine();
+
+                ImGui::BeginDisabled(!active);
+
+                if (ImGui::Button("Remove"))
                     DelBuff(b.id);
+
+                ImGui::EndDisabled();
+
+                ImGui::TableSetColumnIndex(2);
+
+                if (!active)
+                {
+                    ImGui::TextDisabled("-");
+                }
+                else if (g_categoryInfinite[cat])
+                {
+                    ImGui::TextUnformatted("Infini");
+                }
+                else
+                {
+                    const int sec = times[slot] / 60;
+                    ImGui::Text("%d:%02d", sec / 60, sec % 60);
+                }
+
+                ImGui::PopID();
             }
 
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", b.desc);
-
-            // --- Slider de duree (secondes) ---
-            ImGui::TableSetColumnIndex(1);
-            ImGui::SetNextItemWidth(-FLT_MIN);
-
-            if (ImGui::SliderInt(
-                "##seconds",
-                &b.seconds,
-                kMinBuffSeconds,
-                kMaxBuffSeconds,
-                "%d s",
-                ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
-            {
-                if (active)
-                    SetBuffTime(b.id, b.seconds * 60);
-            }
-
-            b.seconds = std::clamp(b.seconds, kMinBuffSeconds, kMaxBuffSeconds);
-
-            // --- Temps restant ---
-            ImGui::TableSetColumnIndex(2);
-
-            if (active)
-                ImGui::Text("%d s", times[slot] / 60);
-            else
-                ImGui::TextDisabled("-");
-
-            ImGui::PopID();
+            ImGui::EndTable();
         }
 
-        ImGui::EndTable();
+        ImGui::EndChild();
     }
 
     void DrawPlayerStatus()
@@ -822,29 +877,21 @@ namespace
         }
     }
 
-    // =====================================================
-    // IMGUI MENU
-    // =====================================================
-
     void RenderMenu()
     {
         if (!g_menuVisible)
             return;
 
-        // Position / taille initiales seulement : ensuite l'utilisateur
-        // peut deplacer (drag sur la barre de titre) et redimensionner
-        // (coin bas-droit ou bords) la fenetre
         ImGui::SetNextWindowPos(
             ImVec2(30.0f, 30.0f),
             ImGuiCond_FirstUseEver
         );
 
         ImGui::SetNextWindowSize(
-            ImVec2(540.0f, 420.0f),
+            ImVec2(560.0f, 440.0f),
             ImGuiCond_FirstUseEver
         );
 
-        // Taille minimale
         ImGui::SetNextWindowSizeConstraints(
             ImVec2(340.0f, 220.0f),
             ImVec2(FLT_MAX, FLT_MAX)
@@ -856,14 +903,12 @@ namespace
             ImGuiWindowFlags_NoCollapse
         );
 
-        // Memorise le rectangle du menu pour le click-through
         g_menuPos = ImGui::GetWindowPos();
         g_menuSize = ImGui::GetWindowSize();
         g_menuRectValid = true;
 
         if (ImGui::BeginTabBar("##tabs"))
         {
-            // ---------------- OVERLAY ----------------
             if (ImGui::BeginTabItem("Overlay"))
             {
                 ImGui::Text("Terraria External Overlay");
@@ -884,7 +929,6 @@ namespace
                 ImGui::EndTabItem();
             }
 
-            // ---------------- STATS ----------------
             if (ImGui::BeginTabItem("Stats"))
             {
                 DrawPlayerStatus();
@@ -896,7 +940,6 @@ namespace
                 ImGui::EndTabItem();
             }
 
-            // ---------------- BUFFS ----------------
             if (ImGui::BeginTabItem("Buffs"))
             {
                 DrawBuffsTab();
@@ -904,7 +947,6 @@ namespace
                 ImGui::EndTabItem();
             }
 
-            // ---------------- MISC ----------------
             if (ImGui::BeginTabItem("Misc"))
             {
                 for (BoolFeature& f : g_misc)
@@ -913,7 +955,6 @@ namespace
                 ImGui::EndTabItem();
             }
 
-            // ---------------- MONDE ----------------
             if (ImGui::BeginTabItem("Monde"))
             {
                 if (global::fastTime)
@@ -934,10 +975,6 @@ namespace
         ImGui::End();
     }
 
-    // =====================================================
-    // GLFW ERROR CALLBACK
-    // =====================================================
-
     void GLFWErrorCallback(int error, const char* description)
     {
         std::cerr
@@ -947,10 +984,6 @@ namespace
             << description
             << std::endl;
     }
-
-    // =====================================================
-    // INITIALIZE
-    // =====================================================
 
     bool Initialize()
     {
@@ -980,20 +1013,15 @@ namespace
             return false;
         }
 
-        // IMPORTANT : 1 pixel de moins en hauteur, sinon DWM le traite comme
-        // du plein ecran et desactive la transparence (=> ecran noir)
         const int winWidth = mode->width;
         const int winHeight = mode->height - 1;
 
-        // OpenGL 3.0
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
         glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 0);
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_ANY_PROFILE);
 
-        // Transparent framebuffer
         glfwWindowHint(GLFW_TRANSPARENT_FRAMEBUFFER, GLFW_TRUE);
 
-        // Window configuration
         glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
         glfwWindowHint(GLFW_FLOATING, GLFW_TRUE);
         glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
@@ -1004,7 +1032,6 @@ namespace
         glfwWindowHint(GLFW_BLUE_BITS, 8);
         glfwWindowHint(GLFW_ALPHA_BITS, 8);
 
-        // Create overlay window
         g_window = glfwCreateWindow(
             winWidth,
             winHeight,
@@ -1026,7 +1053,6 @@ namespace
 
         glfwSwapInterval(1);
 
-        // Native Windows HWND
         g_hwnd = glfwGetWin32Window(g_window);
 
         if (!g_hwnd)
@@ -1040,7 +1066,6 @@ namespace
             return false;
         }
 
-        // Always on top
         SetWindowPos(
             g_hwnd,
             HWND_TOPMOST,
@@ -1051,7 +1076,6 @@ namespace
             SWP_NOACTIVATE
         );
 
-        // Check framebuffer alpha
         int alphaBits = 0;
 
         glGetIntegerv(GL_ALPHA_BITS, &alphaBits);
@@ -1061,7 +1085,6 @@ namespace
             << alphaBits
             << std::endl;
 
-        // ImGui initialization
         IMGUI_CHECKVERSION();
 
         ImGui::CreateContext();
@@ -1070,7 +1093,6 @@ namespace
 
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-        // Pas de fichier imgui.ini cree dans le dossier du jeu
         io.IniFilename = nullptr;
 
         ImGui::StyleColorsDark();
@@ -1081,7 +1103,6 @@ namespace
         style.FrameRounding = 4.0f;
         style.GrabRounding = 4.0f;
 
-        // GLFW backend
         if (!ImGui_ImplGlfw_InitForOpenGL(g_window, true))
         {
             std::cerr << "[MENU] ImGui GLFW initialization failed." << std::endl;
@@ -1096,7 +1117,6 @@ namespace
             return false;
         }
 
-        // OpenGL backend
         if (!ImGui_ImplOpenGL3_Init("#version 130"))
         {
             std::cerr << "[MENU] ImGui OpenGL initialization failed." << std::endl;
@@ -1113,7 +1133,6 @@ namespace
             return false;
         }
 
-        // Etat initial : click-through actif, puis visibilite choisie
         SetClickThrough(true);
         SetMenuVisible(kStartVisible);
 
@@ -1121,10 +1140,6 @@ namespace
 
         return true;
     }
-
-    // =====================================================
-    // RENDER
-    // =====================================================
 
     void Render()
     {
@@ -1138,11 +1153,8 @@ namespace
             return;
         }
 
-        // Click-through dynamique (souris sur le menu ou non)
         UpdateClickThrough();
 
-        // Quand la fenetre est click-through elle ne recoit plus la position
-        // de la souris : on la donne a ImGui nous-memes (survol, drag...)
         if (g_menuVisible)
         {
             POINT pt{};
@@ -1171,7 +1183,6 @@ namespace
 
         glViewport(0, 0, width, height);
 
-        // Clear with transparent alpha
         glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
@@ -1179,10 +1190,6 @@ namespace
 
         glfwSwapBuffers(g_window);
     }
-
-    // =====================================================
-    // SHUTDOWN
-    // =====================================================
 
     void Shutdown()
     {
@@ -1208,10 +1215,6 @@ namespace
     }
 }
 
-// =====================================================
-// PUBLIC API
-// =====================================================
-
 namespace Menu
 {
     void Run()
@@ -1227,7 +1230,6 @@ namespace Menu
             return;
         }
 
-        // Thread qui (re)ecrit les valeurs dans le jeu tres souvent
         std::thread worker(WorkerLoop);
 
         while (!g_stopRequested)
