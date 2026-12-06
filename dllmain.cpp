@@ -7,6 +7,7 @@
 #include "scanner.hpp"
 #include "patterns.hpp"
 #include "globals.hpp"
+#include "type.hpp"
 #include "menu/menu.hpp"
 
 DWORD WINAPI MenuThread(LPVOID)
@@ -29,8 +30,9 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     std::uint8_t* p = nullptr;
     std::uint8_t* p2 = nullptr;
     std::uint8_t* p3 = nullptr;
+    std::uint8_t* p4 = nullptr;
 
-    while (!p || !p2 || !p3)
+    while (!p || !p2 || !p3 || !p4)
     {
         if (!p)
             p = Scanner::find(sigs.localPlayer);
@@ -40,6 +42,9 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
         if (!p3)
             p3 = Scanner::find(sigs.entitylist);
+
+        if (!p4)
+            p4 = Scanner::find(sigs.CanHitEntity);
 
         Sleep(1000);
     }
@@ -99,6 +104,13 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
             std::cout << "[+] NPC array: 0x" << std::hex << arr
                 << " | count: " << std::dec << count << std::endl;
         }
+    }
+
+    if (p4)
+    {
+        global::canHitEntity = reinterpret_cast<CanHitEntity_t>(p4);
+        std::cout << "[+] CanHitEntity: 0x" << std::hex
+            << reinterpret_cast<std::uintptr_t>(p4) << std::dec << std::endl;
     }
 
     HANDLE hMenuThread = CreateThread(
