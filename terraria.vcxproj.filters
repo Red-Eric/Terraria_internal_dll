@@ -98,6 +98,9 @@
     <ClInclude Include="type.hpp">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="class\npc.hpp">
+      <Filter>Header Files</Filter>
+    </ClInclude>
   </ItemGroup>
   <ItemGroup>
     <Library Include="dependencies\glfw\lib\glfw3.lib" />

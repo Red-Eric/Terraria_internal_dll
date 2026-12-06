@@ -14,6 +14,16 @@ namespace Patterns {
             "E8 ?? ?? ?? ?? "
             "CC";
 
+        const char* entitylist =
+            "A1 ?? ?? ?? ?? " 
+            "8B 93 CC 00 00 00 "
+            "3B 50 04 "
+            "0F 83 ?? ?? ?? ?? "
+            "8B 44 90 08 "
+            "8B 80 1C 01 00 00 "
+            "89 83 1C 01 00 00";
+
+
         const char* isFastForwardingTime =
             "80 3D ?? ?? ?? ?? 00 "
             "75 08 "

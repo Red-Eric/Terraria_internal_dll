@@ -3,6 +3,7 @@
 #include <iostream>
 #include <cstdint>
 #include "class/player.hpp"
+#include "class/npc.hpp"
 #include "scanner.hpp"
 #include "patterns.hpp"
 #include "globals.hpp"
@@ -13,8 +14,6 @@ DWORD WINAPI MenuThread(LPVOID)
     Menu::Run();
     return 0;
 }
-
-
 
 DWORD WINAPI injected_thread(LPVOID lpParam)
 {
@@ -29,9 +28,9 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
     std::uint8_t* p = nullptr;
     std::uint8_t* p2 = nullptr;
+    std::uint8_t* p3 = nullptr;
 
-
-    while (!p || !p2)
+    while (!p || !p2 || !p3)
     {
         if (!p)
             p = Scanner::find(sigs.localPlayer);
@@ -39,14 +38,16 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         if (!p2)
             p2 = Scanner::find(sigs.updateTimeRate);
 
-        Sleep(500);
+        if (!p3)
+            p3 = Scanner::find(sigs.entitylist);
+
+        Sleep(1000);
     }
-
-
 
     std::uint32_t playerFieldAddr = 0;
     std::uint32_t myPlayerFieldAddr = 0;
     std::uint32_t fastFwdFieldAddr = 0;
+    std::uint32_t entityFieldAddr = 0;
 
     if (p)
     {
@@ -84,35 +85,47 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         }
     }
 
+    if (p3)
+    {
+        entityFieldAddr = *reinterpret_cast<std::uint32_t*>(p3 + 1);
+        global::entitylistArray = entityFieldAddr;
+        std::uint32_t arr =
+            *reinterpret_cast<std::uint32_t*>(entityFieldAddr);
 
-    HANDLE hMenuThread = CreateThread(
+        if (arr)
+        {
+            std::uint32_t count =
+                *reinterpret_cast<std::uint32_t*>(arr + NPC::ARRAY_LENGTH);
+            std::cout << "[+] NPC array: 0x" << std::hex << arr
+                << " | count: " << std::dec << count << std::endl;
+        }
+    }
+
+    /*HANDLE hMenuThread = CreateThread(
         nullptr,
         0,
         MenuThread,
         nullptr,
         0,
         nullptr
-    );
-
+    );*/
 
     std::cout << "[+] DLL is running. Press RIGHT SHIFT to detach." << std::endl;
 
-
     while (!(GetAsyncKeyState(VK_RSHIFT) & 0x8000))
     {
-       
         Sleep(10);
     }
 
     std::cout << "[+] Detaching DLL..." << std::endl;
 
-    Menu::Stop();
+    //Menu::Stop();
 
-    if (hMenuThread)
+    /*if (hMenuThread)
     {
         WaitForSingleObject(hMenuThread, 3000);
         CloseHandle(hMenuThread);
-    }
+    }*/
 
     if (f)
         fclose(f);
