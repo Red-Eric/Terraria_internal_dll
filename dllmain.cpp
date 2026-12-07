@@ -140,16 +140,12 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         {
             std::uint32_t count =
                 *reinterpret_cast<std::uint32_t*>(arr + NPC::ARRAY_LENGTH);
-            std::cout << "[+] NPC array: 0x" << std::hex << arr
-                << " | count: " << std::dec << count << std::endl;
         }
     }
 
     if (p4)
     {
         global::canHitEntity = reinterpret_cast<CanHitEntity_t>(p4);
-        std::cout << "[+] CanHitEntity: 0x" << std::hex
-            << reinterpret_cast<std::uintptr_t>(p4) << std::dec << std::endl;
     }
     if (p5) {
         global::removeAmmoaddrss = reinterpret_cast<std::uint32_t>(p5);
@@ -164,7 +160,6 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         nullptr
     );
 
-    std::cout << "[+] DLL is running. Press RIGHT SHIFT to detach." << std::endl;
 
     while (!(GetAsyncKeyState(VK_RSHIFT) & 0x8000))
     {
@@ -174,7 +169,6 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         Sleep(10);
     }
 
-    std::cout << "[+] Detaching DLL..." << std::endl;
 
     Menu::Stop();
 

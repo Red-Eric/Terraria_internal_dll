@@ -1198,10 +1198,7 @@ namespace
 
         glGetIntegerv(GL_ALPHA_BITS, &alphaBits);
 
-        std::cout
-            << "[MENU] Framebuffer alpha bits: "
-            << alphaBits
-            << std::endl;
+        
 
         IMGUI_CHECKVERSION();
 
@@ -1254,7 +1251,6 @@ namespace
         SetClickThrough(true);
         SetMenuVisible(kStartVisible);
 
-        std::cout << "[MENU] Initialized successfully." << std::endl;
 
         return true;
     }
@@ -1329,7 +1325,7 @@ namespace
         g_clickThrough = -1;
         g_menuRectValid = false;
 
-        std::cout << "[MENU] Shutdown." << std::endl;
+        
     }
 }
 
