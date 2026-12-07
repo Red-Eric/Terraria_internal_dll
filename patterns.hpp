@@ -14,6 +14,18 @@ namespace Patterns {
             "E8 ?? ?? ?? ?? "
             "CC";
 
+        const char* PickAmmoPattern =
+            "FF 48 64 "
+            "8B 45 DC "
+            "83 78 64 00 "
+            "7F 0A "
+            "8B 4D DC "
+            "33 D2 "
+            "E8 ?? ?? ?? ?? "
+            "8D 65 F4 "
+            "5B 5E 5F 5D "
+            "C2 1C 00";
+
         const char* entitylist =
             "A1 ?? ?? ?? ?? " 
             "8B 93 CC 00 00 00 "

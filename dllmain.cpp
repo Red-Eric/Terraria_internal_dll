@@ -67,6 +67,7 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     std::uint8_t* p2 = nullptr;
     std::uint8_t* p3 = nullptr;
     std::uint8_t* p4 = nullptr;
+    std::uint8_t* p5 = nullptr;
 
     while (!p || !p2 || !p3 || !p4)
     {
@@ -81,6 +82,8 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
         if (!p4)
             p4 = Scanner::find(sigs.CanHitEntity);
+        if (!p5)
+            p5 = Scanner::find(sigs.PickAmmoPattern);
 
         Sleep(1000);
     }
@@ -147,6 +150,9 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
         global::canHitEntity = reinterpret_cast<CanHitEntity_t>(p4);
         std::cout << "[+] CanHitEntity: 0x" << std::hex
             << reinterpret_cast<std::uintptr_t>(p4) << std::dec << std::endl;
+    }
+    if (p5) {
+        global::removeAmmoaddrss = reinterpret_cast<std::uint32_t>(p5);
     }
 
     HANDLE hMenuThread = CreateThread(

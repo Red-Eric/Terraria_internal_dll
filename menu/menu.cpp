@@ -135,9 +135,11 @@ namespace
     }
 
     constexpr int kMaxBuffSlots = 64;
-    constexpr int kBuffMinutes = 15;
-    constexpr int kBuffTicks = kBuffMinutes * 60 * 60;
     constexpr int kInfiniteTicks = 0x3FFFFFFF;
+    constexpr int kBuffMinMinutes = 1;
+    constexpr int kBuffMaxMinutes = 1440;
+
+    int g_buffMinutes = 15;
 
     struct BuffArrays
     {
@@ -255,15 +257,28 @@ namespace
             SafeWrite(a.typeData, types, bytes);
     }
 
+    bool DelAllBuffs()
+    {
+        BuffArrays a{};
+
+        if (!GetBuffArrays(a))
+            return false;
+
+        int zeros[kMaxBuffSlots] = {};
+
+        const std::size_t bytes = static_cast<std::size_t>(a.len) * sizeof(int);
+
+        return SafeWrite(a.timeData, zeros, bytes) &&
+            SafeWrite(a.typeData, zeros, bytes);
+    }
+
     enum BuffCategory
     {
         CAT_POTIONS = 0,
         CAT_FOOD,
-        CAT_EQUIP,
         CAT_ENV,
         CAT_PETS,
         CAT_LIGHT,
-        CAT_MINIONS,
         CAT_MOUNTS,
         CAT_COUNT
     };
@@ -272,24 +287,10 @@ namespace
     {
         "Potions",
         "Nourriture et flacons",
-        "Equipements",
         "Environnementaux",
         "Familiers",
         "Familiers de lumiere",
-        "Sbires",
         "Montures",
-    };
-
-    const bool g_categoryInfinite[CAT_COUNT] =
-    {
-        false,
-        false,
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
     };
 
     struct BuffEntry
@@ -349,35 +350,6 @@ namespace
         {  78, "WeaponImbueConfetti", "Les attaques de melee produisent des confettis.", CAT_FOOD },
         {  79, "WeaponImbuePoison", "Les attaques de melee empoisonnent les ennemis.", CAT_FOOD },
 
-        {  28, "Werewolf", "Ameliore les capacites physiques pendant la nuit.", CAT_EQUIP },
-        {  34, "Merfolk", "Permet de respirer et de nager sous l'eau.", CAT_EQUIP },
-        {  43, "PaladinsShield", "Active la protection du bouclier de paladin.", CAT_EQUIP },
-        {  58, "RapidHealing", "Augmente fortement la regeneration de sante.", CAT_EQUIP },
-        {  59, "ShadowDodge", "Permet d'eviter la prochaine attaque.", CAT_EQUIP },
-        {  60, "LeafCrystal", "Invoque un cristal qui attaque les ennemis proches.", CAT_EQUIP },
-        {  62, "IceBarrier", "Reduit les degats subis et augmente la defense.", CAT_EQUIP },
-        {  63, "Panic", "Augmente la vitesse apres avoir subi des degats.", CAT_EQUIP },
-        {  95, "BeetleEndurance1", "Reduit les degats subis de 15 %.", CAT_EQUIP },
-        {  96, "BeetleEndurance2", "Reduit les degats subis de 30 %.", CAT_EQUIP },
-        {  97, "BeetleEndurance3", "Reduit les degats subis de 45 %.", CAT_EQUIP },
-        {  98, "BeetleMight1", "Augmente les degats et la vitesse de melee de 10 %.", CAT_EQUIP },
-        {  99, "BeetleMight2", "Augmente les degats et la vitesse de melee de 20 %.", CAT_EQUIP },
-        { 100, "BeetleMight3", "Augmente les degats et la vitesse de melee de 30 %.", CAT_EQUIP },
-        { 151, "SoulDrain", "Augmente la regeneration de sante en attaquant certains ennemis.", CAT_EQUIP },
-        { 170, "SolarShield1", "Accorde une charge de protection solaire.", CAT_EQUIP },
-        { 171, "SolarShield2", "Accorde deux charges de protection solaire.", CAT_EQUIP },
-        { 172, "SolarShield3", "Accorde trois charges de protection solaire.", CAT_EQUIP },
-        { 173, "NebulaUpLife1", "Augmente la regeneration de sante.", CAT_EQUIP },
-        { 174, "NebulaUpLife2", "Augmente davantage la regeneration de sante.", CAT_EQUIP },
-        { 175, "NebulaUpLife3", "Accorde le bonus maximal de regeneration de sante.", CAT_EQUIP },
-        { 176, "NebulaUpMana1", "Augmente la regeneration de mana.", CAT_EQUIP },
-        { 177, "NebulaUpMana2", "Augmente davantage la regeneration de mana.", CAT_EQUIP },
-        { 178, "NebulaUpMana3", "Accorde le bonus maximal de regeneration de mana.", CAT_EQUIP },
-        { 179, "NebulaUpDmg1", "Augmente les degats infliges de 15 %.", CAT_EQUIP },
-        { 180, "NebulaUpDmg2", "Augmente les degats infliges de 30 %.", CAT_EQUIP },
-        { 181, "NebulaUpDmg3", "Augmente les degats infliges de 45 %.", CAT_EQUIP },
-        { 198, "ParryDamageBuff", "Augmente les degats de la prochaine attaque de melee apres une parade.", CAT_EQUIP },
-
         {  29, "Clairvoyance", "Ameliore les statistiques magiques.", CAT_ENV },
         {  48, "Honey", "Augmente la regeneration de sante dans le miel.", CAT_ENV },
         {  87, "Campfire", "Augmente la regeneration de sante pres d'un feu.", CAT_ENV },
@@ -427,20 +399,6 @@ namespace
         { 155, "CrimsonHeart", "Fournit une lumiere provenant d'un coeur carmin.", CAT_LIGHT },
         { 190, "SuspiciousTentacle", "Invoque une tentacule lumineuse.", CAT_LIGHT },
 
-        {  49, "Pygmies", "Invoque des pygmees pour combattre.", CAT_MINIONS },
-        {  83, "Ravens", "Invoque des corbeaux combattants.", CAT_MINIONS },
-        { 125, "HornetMinion", "Invoque un frelon combattant.", CAT_MINIONS },
-        { 126, "ImpMinion", "Invoque un diablotin combattant.", CAT_MINIONS },
-        { 133, "SpiderMinion", "Invoque une araignee combattante.", CAT_MINIONS },
-        { 134, "TwinEyesMinion", "Invoque les deux yeux mecaniques combattants.", CAT_MINIONS },
-        { 135, "PirateMinion", "Invoque un pirate combattant.", CAT_MINIONS },
-        { 139, "SharknadoMinion", "Invoque un requin combattant.", CAT_MINIONS },
-        { 140, "UFOMinion", "Invoque un OVNI combattant.", CAT_MINIONS },
-        { 161, "DeadlySphere", "Invoque une sphere mortelle combattante.", CAT_MINIONS },
-        { 182, "StardustMinion", "Invoque une cellule astrale combattante.", CAT_MINIONS },
-        { 187, "StardustGuardianMinion", "Invoque un gardien astral protecteur.", CAT_MINIONS },
-        { 188, "StardustDragonMinion", "Invoque un dragon astral combattant.", CAT_MINIONS },
-
         {  90, "Rudolph", "Invoque un renne comme monture.", CAT_MOUNTS },
         { 128, "BunnyMount", "Invoque une monture lapin.", CAT_MOUNTS },
         { 129, "PigronMount", "Invoque une monture Pigron.", CAT_MOUNTS },
@@ -478,18 +436,12 @@ namespace
 
     IntFeature g_stats[] =
     {
-        INTF("Defense",                 Player::STAT_DEFENSE,     100, 0, 999, 0),
         INTF("Vie actuelle",            Player::STAT_LIFE,        500, 1, 600, Player::STAT_LIFE_MAX2),
         INTF("Vie max (base)",          Player::STAT_LIFE_MAX,    500, 1, 500, 0),
         INTF("Vie max (finale)",        Player::STAT_LIFE_MAX2,   500, 1, 600, 0),
         INTF("Mana actuel",             Player::STAT_MANA,        200, 0, 400, Player::STAT_MANA_MAX2),
         INTF("Mana max (base)",         Player::STAT_MANA_MAX,    200, 0, 200, 0),
         INTF("Mana max (final)",        Player::STAT_MANA_MAX2,   200, 0, 400, 0),
-        INTF("Regen vie",               Player::LIFE_REGEN,       20,  0, 100, 0),
-        INTF("Regen mana",              Player::MANA_REGEN,       20,  0, 100, 0),
-        INTF("Crit corps a corps (%)",  Player::MELEE_CRIT,       100, 0, 100, 0),
-        INTF("Crit magique (%)",        Player::MAGIC_CRIT,       100, 0, 100, 0),
-        INTF("Crit distance (%)",       Player::RANGED_CRIT,      100, 0, 100, 0),
     };
 
     BoolFeature g_misc[] =
@@ -502,6 +454,9 @@ namespace
 
     bool g_fastTime = false;
     bool g_fastTimeWas = false;
+
+    bool g_infiniteAmmo = false;
+    bool g_infiniteAmmoWas = false;
 
     constexpr int kTeleportSlots = 10;
     constexpr int kTeleportLabelSize = 32;
@@ -534,9 +489,34 @@ namespace
         }
     }
 
+    void ApplyAmmo()
+    {
+        if (!global::removeAmmoaddrss)
+            return;
+
+        const std::uintptr_t addr = static_cast<std::uintptr_t>(global::removeAmmoaddrss);
+
+        if (g_infiniteAmmo && !g_infiniteAmmoWas)
+        {
+            const std::uint8_t nops[3] = { 0x90, 0x90, 0x90 };
+
+            if (SafeWrite(addr, nops, sizeof(nops)))
+                g_infiniteAmmoWas = true;
+        }
+        else if (!g_infiniteAmmo && g_infiniteAmmoWas)
+        {
+            const std::uint8_t original[3] = { 0xFF, 0x48, 0x64 };
+
+            if (SafeWrite(addr, original, sizeof(original)))
+                g_infiniteAmmoWas = false;
+        }
+    }
+
     void ApplyAll()
     {
         RefreshPlayer();
+
+        ApplyAmmo();
 
         if (!g_playerOk)
             return;
@@ -753,6 +733,34 @@ namespace
         ImGui::EndTable();
     }
 
+    void DrawPlayerStatus()
+    {
+        if (g_playerOk)
+        {
+            ImGui::TextColored(
+                ImVec4(0.3f, 1.0f, 0.3f, 1.0f),
+                "Player: 0x%08X (OK)",
+                static_cast<unsigned>(g_player.load())
+            );
+
+            int life = 0, lifeMax = 0, mana = 0, manaMax = 0;
+
+            ReadInt(Player::STAT_LIFE, life);
+            ReadInt(Player::STAT_LIFE_MAX2, lifeMax);
+            ReadInt(Player::STAT_MANA, mana);
+            ReadInt(Player::STAT_MANA_MAX2, manaMax);
+
+            ImGui::Text("Vie : %d / %d    Mana : %d / %d", life, lifeMax, mana, manaMax);
+        }
+        else
+        {
+            ImGui::TextColored(
+                ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
+                "Player introuvable / invalide (entre dans un monde)"
+            );
+        }
+    }
+
     void DrawBuffsTab()
     {
         static ImGuiTextFilter filter;
@@ -760,6 +768,21 @@ namespace
         BuffArrays a{};
         int types[kMaxBuffSlots] = {};
         int times[kMaxBuffSlots] = {};
+
+        ImGui::SetNextItemWidth(260.0f);
+        ImGui::SliderInt(
+            "Duree buff (min)",
+            &g_buffMinutes,
+            kBuffMinMinutes,
+            kBuffMaxMinutes,
+            "%d min",
+            ImGuiSliderFlags_AlwaysClamp
+        );
+
+        g_buffMinutes = std::clamp(g_buffMinutes, kBuffMinMinutes, kBuffMaxMinutes);
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("(1 min a 1 jour)");
 
         if (!g_playerOk || !GetBuffArrays(a) || !ReadBuffArrays(a, types, times))
         {
@@ -771,8 +794,11 @@ namespace
         }
 
         filter.Draw("Filtre", 180.0f);
+
         ImGui::SameLine();
-        ImGui::TextDisabled("Potions : %d min | autres : infini", kBuffMinutes);
+
+        if (ImGui::Button("Remove all buffs"))
+            DelAllBuffs();
 
         if (!ImGui::BeginChild("##bufflist", ImVec2(0.0f, 0.0f), false))
         {
@@ -783,6 +809,8 @@ namespace
         const ImGuiTableFlags flags =
             ImGuiTableFlags_RowBg |
             ImGuiTableFlags_BordersInnerV;
+
+        const int giveTicks = g_buffMinutes * 60 * 60;
 
         for (int cat = 0; cat < CAT_COUNT; ++cat)
         {
@@ -814,7 +842,7 @@ namespace
 
             ImGui::TableSetupColumn("Buff", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableSetupColumn("Action", ImGuiTableColumnFlags_WidthFixed, 150.0f);
-            ImGui::TableSetupColumn("Restant", ImGuiTableColumnFlags_WidthFixed, 70.0f);
+            ImGui::TableSetupColumn("Restant", ImGuiTableColumnFlags_WidthFixed, 80.0f);
 
             for (const BuffEntry& b : g_buffList)
             {
@@ -837,7 +865,7 @@ namespace
                 ImGui::TableSetColumnIndex(1);
 
                 if (ImGui::Button("Give"))
-                    AddBuff(b.id, g_categoryInfinite[cat] ? kInfiniteTicks : kBuffTicks);
+                    AddBuff(b.id, giveTicks);
 
                 ImGui::SameLine();
 
@@ -854,7 +882,7 @@ namespace
                 {
                     ImGui::TextDisabled("-");
                 }
-                else if (g_categoryInfinite[cat])
+                else if (times[slot] >= kInfiniteTicks / 2)
                 {
                     ImGui::TextUnformatted("Infini");
                 }
@@ -966,34 +994,6 @@ namespace
         ImGui::EndTable();
     }
 
-    void DrawPlayerStatus()
-    {
-        if (g_playerOk)
-        {
-            ImGui::TextColored(
-                ImVec4(0.3f, 1.0f, 0.3f, 1.0f),
-                "Player: 0x%08X (OK)",
-                static_cast<unsigned>(g_player.load())
-            );
-
-            int life = 0, lifeMax = 0, mana = 0, manaMax = 0;
-
-            ReadInt(Player::STAT_LIFE, life);
-            ReadInt(Player::STAT_LIFE_MAX2, lifeMax);
-            ReadInt(Player::STAT_MANA, mana);
-            ReadInt(Player::STAT_MANA_MAX2, manaMax);
-
-            ImGui::Text("Vie : %d / %d    Mana : %d / %d", life, lifeMax, mana, manaMax);
-        }
-        else
-        {
-            ImGui::TextColored(
-                ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
-                "Player introuvable / invalide (entre dans un monde)"
-            );
-        }
-    }
-
     void RenderMenu()
     {
         if (!g_menuVisible)
@@ -1026,26 +1026,6 @@ namespace
 
         if (ImGui::BeginTabBar("##tabs"))
         {
-            if (ImGui::BeginTabItem("Overlay"))
-            {
-                ImGui::Text("Terraria External Overlay");
-                ImGui::Separator();
-
-                DrawPlayerStatus();
-
-                ImGui::Spacing();
-                ImGui::BulletText("INSERT : afficher / cacher le menu");
-                ImGui::BulletText("RIGHT SHIFT : decharger la DLL");
-                ImGui::BulletText("Clique hors du menu : le clic va au jeu");
-
-                ImGui::Spacing();
-
-                if (ImGui::Button("Hide menu"))
-                    SetMenuVisible(false);
-
-                ImGui::EndTabItem();
-            }
-
             if (ImGui::BeginTabItem("Stats"))
             {
                 DrawPlayerStatus();
@@ -1053,6 +1033,20 @@ namespace
                 ImGui::Separator();
 
                 DrawIntList("##stats", g_stats);
+
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("Weapon"))
+            {
+                if (global::removeAmmoaddrss)
+                {
+                    ImGui::Checkbox("Infinite Ammo", &g_infiniteAmmo);
+                }
+                else
+                {
+                    ImGui::TextDisabled("PickAmmo non trouve (signature)");
+                }
 
                 ImGui::EndTabItem();
             }
@@ -1362,6 +1356,12 @@ namespace Menu
         }
 
         worker.join();
+
+        if (g_infiniteAmmoWas)
+        {
+            g_infiniteAmmo = false;
+            ApplyAmmo();
+        }
 
         Shutdown();
 
