@@ -16,6 +16,42 @@ DWORD WINAPI MenuThread(LPVOID)
     return 0;
 }
 
+
+static void UpdateValidTargets()
+{
+    global::validetarget.clear();
+
+    if (!global::entitylistArray)
+        return;
+
+    std::uint32_t arr = *reinterpret_cast<std::uint32_t*>(global::entitylistArray);
+    if (!arr)
+        return;
+
+    std::uint32_t count = *reinterpret_cast<std::uint32_t*>(arr + NPC::ARRAY_LENGTH);
+    if (count == 0 || count > 1000)
+        return;
+
+    for (std::uint32_t i = 0; i < count; i++)
+    {
+        std::uint32_t npcAddr =
+            *reinterpret_cast<std::uint32_t*>(arr + NPC::ARRAY_DATA + i * 4);
+
+        if (!npcAddr)
+            continue;
+
+        NPC* npc = reinterpret_cast<NPC*>(npcAddr);
+
+        if (npc->get_health() > 0 &&
+            !npc->get_dontTakeDamage() &&
+            !npc->get_friendly())
+        {
+            global::validetarget.push_back(npc);
+        }
+    }
+}
+
+
 DWORD WINAPI injected_thread(LPVOID lpParam)
 {
     HMODULE hModule = (HMODULE)lpParam;
@@ -126,6 +162,9 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
 
     while (!(GetAsyncKeyState(VK_RSHIFT) & 0x8000))
     {
+
+        
+
         Sleep(10);
     }
 
