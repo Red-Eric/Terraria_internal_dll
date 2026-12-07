@@ -13,6 +13,8 @@ namespace global
 
 
     inline CanHitEntity_t canHitEntity = nullptr;
+
+
     inline std::vector<NPC*> validetarget = {};
 
 }
