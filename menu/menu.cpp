@@ -27,6 +27,7 @@
 #include "../dependencies/imgui/backends/imgui_impl_opengl3.h"
 
 #include "../class/player.hpp"
+#include "../class/item.hpp"
 #include "../globals.hpp"
 
 #pragma comment(lib, "opengl32.lib")
@@ -994,6 +995,195 @@ namespace
         ImGui::EndTable();
     }
 
+    constexpr int kInventoryColumns = 10;
+
+    int g_selectedSlot = 0;
+    int g_selectedItem = ItemDB::FIRST_ID;
+    int g_giveStack = 1;
+
+    // Adresse de Player.inventory[slot]. Relue a chaque fois : le GC peut deplacer les objets
+    std::uintptr_t GetItemAddress(int slot)
+    {
+        const std::uintptr_t p = g_player;
+
+        if (!p || slot < 0 || slot >= Player::INVENTORY_SLOTS)
+            return 0;
+
+        std::uint32_t array = 0;
+
+        if (!SafeRead(p + Player::INVENTORY, &array, sizeof(array)) || !array)
+            return 0;
+
+        int len = 0;
+
+        if (!SafeRead(array + Player::ARRAY_LENGTH, &len, sizeof(len)) ||
+            len < Player::INVENTORY_SLOTS || len > 128)
+            return 0;
+
+        std::uint32_t item = 0;
+
+        if (!SafeRead(array + Player::ARRAY_DATA + slot * sizeof(item), &item, sizeof(item)))
+            return 0;
+
+        return item;
+    }
+
+    bool ReadSlot(int slot, int& type, int& stack)
+    {
+        const std::uintptr_t item = GetItemAddress(slot);
+
+        return item &&
+            SafeRead(item + Item::TYPE, &type, sizeof(type)) &&
+            SafeRead(item + Item::STACK, &stack, sizeof(stack));
+    }
+
+    bool WriteItem(int slot, const ItemStats& stats, int stack)
+    {
+        const std::uintptr_t item = GetItemAddress(slot);
+
+        if (!item)
+            return false;
+
+        std::uint8_t img[Item::FIELDS_SIZE] = {};
+
+        if (!SafeRead(item + Item::FIELDS_BEGIN, img, sizeof(img)))
+            return false;
+
+        Item::Apply(img, stats, stack);
+
+        // type = 0 pendant l'ecriture pour que le jeu ne voie pas un item a moitie ecrit
+        const int air = 0;
+
+        return SafeWrite(item + Item::TYPE, &air, sizeof(air)) &&
+            SafeWrite(item + Item::FIELDS_BEGIN, img, sizeof(img)) &&
+            SafeWrite(item + Item::TYPE, &stats.type, sizeof(stats.type));
+    }
+
+    bool GiveItem(int slot, int id, int stack)
+    {
+        ItemStats stats;
+
+        if (!ItemDB::Get(id, stats))
+            return false;
+
+        return WriteItem(slot, stats, std::clamp(stack, 1, stats.maxStack));
+    }
+
+    bool ClearSlot(int slot)
+    {
+        return WriteItem(slot, ItemStats{}, 0);
+    }
+
+    void DrawInventoryGrid()
+    {
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float width =
+            (ImGui::GetContentRegionAvail().x - spacing * (kInventoryColumns - 1)) / kInventoryColumns;
+
+        const ImVec2 size(width, ImGui::GetTextLineHeight() * 2.0f + 6.0f);
+
+        for (int slot = 0; slot < Player::INVENTORY_SLOTS; ++slot)
+        {
+            int type = 0;
+            int stack = 0;
+
+            const bool ok = ReadSlot(slot, type, stack);
+            const bool empty = !ok || type == 0 || stack <= 0;
+            const bool selected = slot == g_selectedSlot;
+
+            char label[48];
+
+            if (empty)
+                std::snprintf(label, sizeof(label), "[%d]\n-##slot%d", slot, slot);
+            else
+                std::snprintf(label, sizeof(label), "[%d]\n#%d##slot%d", slot, type, slot);
+
+            if (slot % kInventoryColumns != 0)
+                ImGui::SameLine();
+
+            if (selected)
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85f, 0.55f, 0.10f, 1.0f));
+
+            if (ImGui::Button(label, size))
+                g_selectedSlot = slot;
+
+            if (selected)
+                ImGui::PopStyleColor();
+
+            if (ImGui::IsItemHovered())
+            {
+                if (empty)
+                    ImGui::SetTooltip("Slot %d : vide", slot);
+                else
+                    ImGui::SetTooltip("Slot %d : %s (%d) x%d", slot, ItemDB::Name(type), type, stack);
+            }
+        }
+    }
+
+    void DrawItemTab()
+    {
+        static ImGuiTextFilter filter;
+
+        int type = 0;
+        int stack = 0;
+
+        if (!g_playerOk || !ReadSlot(g_selectedSlot, type, stack))
+        {
+            ImGui::TextColored(
+                ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
+                "Inventaire introuvable (entre dans un monde)"
+            );
+            return;
+        }
+
+        DrawInventoryGrid();
+
+        ImGui::Separator();
+
+        if (type == 0 || stack <= 0)
+            ImGui::Text("Slot %d : vide", g_selectedSlot);
+        else
+            ImGui::Text("Slot %d : %s (%d) x%d", g_selectedSlot, ItemDB::Name(type), type, stack);
+
+        ItemStats chosen;
+        ItemDB::Get(g_selectedItem, chosen);
+
+        ImGui::SetNextItemWidth(120.0f);
+        ImGui::InputInt("Quantite", &g_giveStack);
+        g_giveStack = std::clamp(g_giveStack, 1, chosen.maxStack);
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Give"))
+            GiveItem(g_selectedSlot, g_selectedItem, g_giveStack);
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Vider le slot"))
+            ClearSlot(g_selectedSlot);
+
+        ImGui::Text("Item choisi : %s (%d)", ItemDB::Name(g_selectedItem), g_selectedItem);
+
+        filter.Draw("Filtre##item", 180.0f);
+
+        if (ImGui::BeginChild("##itemlist", ImVec2(0.0f, 0.0f), true))
+        {
+            for (int id = ItemDB::FIRST_ID; id <= ItemDB::LAST_ID; ++id)
+            {
+                char label[64];
+                std::snprintf(label, sizeof(label), "%d - %s", id, ItemDB::Name(id));
+
+                if (!filter.PassFilter(label))
+                    continue;
+
+                if (ImGui::Selectable(label, id == g_selectedItem))
+                    g_selectedItem = id;
+            }
+        }
+
+        ImGui::EndChild();
+    }
+
     void RenderMenu()
     {
         if (!g_menuVisible)
@@ -1005,7 +1195,7 @@ namespace
         );
 
         ImGui::SetNextWindowSize(
-            ImVec2(600.0f, 460.0f),
+            ImVec2(600.0f, 620.0f),
             ImGuiCond_FirstUseEver
         );
 
@@ -1047,6 +1237,13 @@ namespace
                 {
                     ImGui::TextDisabled("PickAmmo non trouve (signature)");
                 }
+
+                ImGui::EndTabItem();
+            }
+
+            if (ImGui::BeginTabItem("Item"))
+            {
+                DrawItemTab();
 
                 ImGui::EndTabItem();
             }
@@ -1198,7 +1395,7 @@ namespace
 
         glGetIntegerv(GL_ALPHA_BITS, &alphaBits);
 
-        
+
 
         IMGUI_CHECKVERSION();
 
@@ -1325,7 +1522,7 @@ namespace
         g_clickThrough = -1;
         g_menuRectValid = false;
 
-        
+
     }
 }
 

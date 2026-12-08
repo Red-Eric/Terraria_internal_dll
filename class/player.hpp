@@ -29,9 +29,12 @@ public:
 	static constexpr uintptr_t BUFF_TYPE = 0x00C8;
 	static constexpr uintptr_t BUFF_TIME = 0x00CC;
 
+	static constexpr uintptr_t INVENTORY = 0x00D8;
+
 	static constexpr uintptr_t ARRAY_LENGTH = 0x04;
 	static constexpr uintptr_t ARRAY_DATA = 0x08;
 	static constexpr int BUFF_SLOTS = 44;
+	static constexpr int INVENTORY_SLOTS = 50;
 
 private:
 	uintptr_t base() const { return reinterpret_cast<uintptr_t>(this); }
@@ -77,6 +80,7 @@ public:
 
 		uintptr_t get_buffTypeArray() const { return read<uintptr_t>(BUFF_TYPE); }
 	uintptr_t get_buffTimeArray() const { return read<uintptr_t>(BUFF_TIME); }
+	uintptr_t get_inventoryArray() const { return read<uintptr_t>(INVENTORY); }
 };
 
 #undef PLAYER_PROP

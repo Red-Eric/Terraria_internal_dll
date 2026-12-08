@@ -141,6 +141,8 @@
     <ClCompile Include="menu\menu.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="class\item.hpp" />
+    <ClInclude Include="class\item_database.hpp" />
     <ClInclude Include="class\npc.hpp" />
     <ClInclude Include="class\player.hpp" />
     <ClInclude Include="dependencies\glfw\include\glfw3.h" />
