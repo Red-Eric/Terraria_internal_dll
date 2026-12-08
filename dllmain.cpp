@@ -68,8 +68,9 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     std::uint8_t* p3 = nullptr;
     std::uint8_t* p4 = nullptr;
     std::uint8_t* p5 = nullptr;
+    std::uint8_t* p6 = nullptr;
 
-    while (!p || !p2 || !p3 || !p4 || !p5)
+    while (!p || !p2 || !p3 || !p4 || !p5 || !p6)
     {
         if (!p)
             p = Scanner::find(sigs.localPlayer);
@@ -84,6 +85,8 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
             p4 = Scanner::find(sigs.CanHitEntity);
         if (!p5)
             p5 = Scanner::find(sigs.PickAmmoPattern);
+        if (!p6)
+            p6 = Scanner::find(sigs.time);
         
         Sleep(1000);
     }
@@ -150,7 +153,16 @@ DWORD WINAPI injected_thread(LPVOID lpParam)
     if (p5) {
         global::removeAmmoaddrss = reinterpret_cast<std::uint32_t>(p5);
     }
-    
+    if (p6) {
+        std::uint32_t startAddrss_ = reinterpret_cast<std::uint32_t>(p6);
+        global::timeAddrss = *(std::uint32_t*)(startAddrss_ + 0x2);
+        global::dayTimeAddrss = *(std::uint32_t*)(startAddrss_ + 0x8);
+
+        std::cout << std::hex<< global::timeAddrss<< std::endl;
+        std::cout << std::hex<< global::dayTimeAddrss<< std::endl;
+
+
+    }
 
     HANDLE hMenuThread = CreateThread(
         nullptr,

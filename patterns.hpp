@@ -125,6 +125,28 @@ namespace Patterns {
             "25 FF 00 00 00 "
             "89 45 F8";
 
+        const char* time =
+            "DD 1D ?? ?? ?? ?? " // time address double
+            "C6 05 ?? ?? ?? ?? 00 " // daytime bool
+            "83 3D ?? ?? ?? ?? 02 "
+            "75 1F "
+            "6A FF "
+            "6A 00 "
+            "6A 00 "
+            "6A 00 "
+            "6A 00 "
+            "6A 00 "
+            "6A 00 "
+            "6A 00 "
+            "6A 00 "
+            "B9 07 00 00 00 "
+            "8D 51 F8 "
+            "E8 ?? ?? ?? ?? "
+            "5B "
+            "5E "
+            "5F "
+            "5D "
+            "C3";
 
         const char* quickSpawnItem =
             "55 "

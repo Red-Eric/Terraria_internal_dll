@@ -456,6 +456,71 @@ namespace
     bool g_fastTime = false;
     bool g_fastTimeWas = false;
 
+    // 1 unite de Main.time = 1 seconde en jeu
+    constexpr int kSecondsPerDay = 24 * 60 * 60;
+    constexpr int kDawnSeconds = 4 * 3600 + 30 * 60;    // 4:30 AM
+    constexpr int kDuskSeconds = 19 * 3600 + 30 * 60;   // 7:30 PM
+
+    int g_clockHour = 12;
+    int g_clockMinute = 0;
+    int g_clockPm = 1; // 0 = AM, 1 = PM
+
+    bool ReadWorldTime(double& time, bool& isDay)
+    {
+        const std::uintptr_t timeAddr = static_cast<std::uintptr_t>(global::timeAddrss);
+        const std::uintptr_t dayAddr = static_cast<std::uintptr_t>(global::dayTimeAddrss);
+
+        if (!timeAddr || !dayAddr)
+            return false;
+
+        std::uint8_t day = 0;
+
+        if (!SafeRead(timeAddr, &time, sizeof(time)) ||
+            !SafeRead(dayAddr, &day, sizeof(day)))
+            return false;
+
+        // valeurs incoherentes = mauvaise adresse, on n'ecrira pas dedans
+        if (day > 1 || !(time >= 0.0 && time <= static_cast<double>(kSecondsPerDay)))
+            return false;
+
+        isDay = day != 0;
+
+        return true;
+    }
+
+    bool SetWorldTime(double time, bool isDay)
+    {
+        double oldTime = 0.0;
+        bool oldDay = false;
+
+        if (!ReadWorldTime(oldTime, oldDay))
+            return false;
+
+        const std::uintptr_t timeAddr = static_cast<std::uintptr_t>(global::timeAddrss);
+        const std::uintptr_t dayAddr = static_cast<std::uintptr_t>(global::dayTimeAddrss);
+
+        const double zero = 0.0;
+        const std::uint8_t day = isDay ? 1 : 0;
+
+        // time = 0 d'abord : valide de jour comme de nuit pendant le changement
+        return SafeWrite(timeAddr, &zero, sizeof(zero)) &&
+            SafeWrite(dayAddr, &day, sizeof(day)) &&
+            SafeWrite(timeAddr, &time, sizeof(time));
+    }
+
+    bool SetWorldClock(int hour12, int minute, bool pm)
+    {
+        const int hour24 = (hour12 % 12) + (pm ? 12 : 0);
+        const int seconds = hour24 * 3600 + minute * 60;
+
+        if (seconds >= kDawnSeconds && seconds < kDuskSeconds)
+            return SetWorldTime(static_cast<double>(seconds - kDawnSeconds), true);
+
+        const int night = (seconds - kDuskSeconds + kSecondsPerDay) % kSecondsPerDay;
+
+        return SetWorldTime(static_cast<double>(night), false);
+    }
+
     bool g_infiniteAmmo = false;
     bool g_infiniteAmmoWas = false;
 
@@ -1184,6 +1249,85 @@ namespace
         ImGui::EndChild();
     }
 
+    void DrawTimeControls()
+    {
+        double time = 0.0;
+        bool isDay = false;
+
+        const bool ok = ReadWorldTime(time, isDay);
+
+        if (ok)
+        {
+            const int seconds =
+                ((isDay ? kDawnSeconds : kDuskSeconds) + static_cast<int>(time)) % kSecondsPerDay;
+
+            const int hour24 = seconds / 3600;
+            const int hour12 = (hour24 % 12 == 0) ? 12 : hour24 % 12;
+
+            ImGui::Text(
+                "Heure actuelle : %d:%02d %s (%s)",
+                hour12,
+                (seconds / 60) % 60,
+                hour24 >= 12 ? "PM" : "AM",
+                isDay ? "jour" : "nuit"
+            );
+        }
+        else
+        {
+            ImGui::TextColored(
+                ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
+                "Heure introuvable (adresse ou valeur invalide)"
+            );
+        }
+
+        ImGui::BeginDisabled(!ok);
+
+        if (ImGui::Button("Aube"))
+            SetWorldTime(0.0, true);
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Midi"))
+            SetWorldTime(27000.0, true);
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Crepuscule"))
+            SetWorldTime(0.0, false);
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Minuit"))
+            SetWorldTime(16200.0, false);
+
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Heure personnalisee (HH:MM AM/PM)");
+
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputInt("##hour", &g_clockHour, 0, 0);
+        g_clockHour = std::clamp(g_clockHour, 1, 12);
+
+        ImGui::SameLine();
+        ImGui::TextUnformatted(":");
+        ImGui::SameLine();
+
+        ImGui::SetNextItemWidth(60.0f);
+        ImGui::InputInt("##minute", &g_clockMinute, 0, 0);
+        g_clockMinute = std::clamp(g_clockMinute, 0, 59);
+
+        ImGui::SameLine();
+
+        ImGui::SetNextItemWidth(70.0f);
+        ImGui::Combo("##ampm", &g_clockPm, "AM\0PM\0");
+
+        ImGui::SameLine();
+
+        if (ImGui::Button("Appliquer"))
+            SetWorldClock(g_clockHour, g_clockMinute, g_clockPm == 1);
+
+        ImGui::EndDisabled();
+    }
+
     void RenderMenu()
     {
         if (!g_menuVisible)
@@ -1280,6 +1424,10 @@ namespace
                 {
                     ImGui::TextDisabled("fastForwardTime non trouve (signature)");
                 }
+
+                ImGui::Separator();
+
+                DrawTimeControls();
 
                 ImGui::EndTabItem();
             }
